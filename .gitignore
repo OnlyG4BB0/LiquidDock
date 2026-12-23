@@ -1,0 +1,14 @@
+# Programma compilato: si scarica dalle release o si crea con Compila.ps1
+*.exe
+*.zip
+# File che LiquidDock crea accanto a se' mentre funziona
+/cache/
+/attivo
+/liquiddock.ini
+/liquiddock.ini.tmp
+/liquiddock.log
+/cartelle.txt
+/nascoste.txt
+/desktop.txt
+/desktop.txt.tmp
+/dump_*.png
