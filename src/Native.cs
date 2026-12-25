@@ -32,6 +32,8 @@ using System.Text;
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct ICONINFOEX { public int cb, icon, hx, hy; public IntPtr mask, color; public ushort id; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string module; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string name; }
 
+[StructLayout(LayoutKind.Sequential)] struct PIDNAME { public IntPtr pid; public ushort len, max; public IntPtr name; }
+
 static class N {
     public delegate IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l);
     public delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -98,6 +100,7 @@ static class N {
     [DllImport(U)] public static extern bool UnhookWindowsHookEx(IntPtr h);
     [DllImport(U)] public static extern uint SendInput(uint n, INPUT64[] i, int cb);
     [DllImport(U)] public static extern short GetAsyncKeyState(int k);
+    [DllImport(U)] public static extern short GetKeyState(int k);
     [DllImport(U)] public static extern bool PostThreadMessageW(uint t, uint m, IntPtr w, IntPtr l);
     [DllImport(U)] public static extern IntPtr CopyIcon(IntPtr i);
     [DllImport(U)] public static extern bool DestroyIcon(IntPtr i);
@@ -122,6 +125,10 @@ static class N {
     [DllImport(U)] public static extern bool SystemParametersInfoW(uint a, uint b, out int v, uint f);
     [DllImport(U)] public static extern uint GetDoubleClickTime();
     [DllImport(U)] public static extern IntPtr GetLastActivePopup(IntPtr h);
+    [DllImport(U, CharSet = CharSet.Unicode)] public static extern bool SetPropW(IntPtr h, string n, IntPtr v);
+    [DllImport(U, CharSet = CharSet.Unicode)] public static extern IntPtr GetPropW(IntPtr h, string n);
+    [DllImport(U)] public static extern IntPtr GetTaskmanWindow();
+    [DllImport(U)] public static extern bool InSendMessage();
     [DllImport(U)] public static extern IntPtr GetAncestor(IntPtr h, uint f);
     [DllImport(K, CharSet = CharSet.Unicode)] public static extern int GetApplicationUserModelId(IntPtr p, ref int n, StringBuilder s);
 
@@ -154,6 +161,8 @@ static class N {
     [DllImport(K, SetLastError = true)] public static extern bool DeviceIoControl(IntPtr h, uint c, byte[] i, int ni, byte[] o, int no, out int r, IntPtr ov);
     [DllImport(K, CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandleW(string n);
 
+    [DllImport("ntdll")] public static extern int NtQuerySystemInformation(int kind, ref PIDNAME q, int n, IntPtr r);
+    [DllImport(K, CharSet = CharSet.Unicode)] public static extern uint QueryDosDeviceW(string d, StringBuilder s, int n);
     [DllImport("dwmapi")] public static extern int DwmFlush();
     [DllImport("dwmapi")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
     [DllImport("dwmapi", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetRect(IntPtr h, int a, out RECT v, int n);
@@ -165,7 +174,7 @@ static class N {
     [DllImport("powrprof")] public static extern bool SetSuspendState(bool hib, bool force, bool wake);
 
     [DllImport(S)] public static extern IntPtr SHAppBarMessage(uint m, ref APPBAR d);
-    [DllImport(S, CharSet = CharSet.Unicode)] public static extern bool ShellExecuteExW(ref SHEXEC e);
+    [DllImport(S, CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool ShellExecuteExW(ref SHEXEC e);
     [DllImport(S, CharSet = CharSet.Unicode)] public static extern int SHQueryRecycleBinW(string p, ref RECYCLE r);
     [DllImport(S, CharSet = CharSet.Unicode)] public static extern int SHEmptyRecycleBinW(IntPtr h, string p, uint f);
     [DllImport(S)] public static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore s);

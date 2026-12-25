@@ -7,13 +7,13 @@ using System.Threading;
 enum Kind { App, Launcher, Trash, Sep }
 sealed class Item {
     public Kind K; public string Target = "", Exe = "", Aumid = "", Name = "", Pin; public Img Icon; public bool Asked, Alert; public readonly List<IntPtr> Wins = new List<IntPtr>();
-    public double S = 1, X, W, BX, Jump = -1, JumpH = 1, Dot, Act, Seen; public bool Dying, Settle; public Spring L = new Spring { To = 1 }, Off, Lift, Press; // comparsa, spostamento, sollevamento, pressione
+    public double S = 1, X, W, BX, Jump = -1, JumpH = 1, Dot, Act, Seen; public bool Dying, Settle; public Badge Note; public Img Shown; public double NoteA, Bar, BarA; public Spring L = new Spring { To = 1 }, Off, Lift, Press; // comparsa, spostamento, sollevamento, pressione
     public double Life { get { return Math.Max(0, L.X); } set { L.X = value; } } public bool Running { get { return Wins.Count > 0; } }
 }
 
 sealed class Dock : GlassWindow {
     readonly List<Item> pins = new List<Item>(), run = new List<Item>(); List<Item> all = new List<Item>(); readonly Item launch = new Item { K = Kind.Launcher, Name = "App", Life = 1 }, trash = new Item { K = Kind.Trash, Name = "Cestino", Target = "cestino|0", Life = 1 }, sepRun = new Item { K = Kind.Sep }, sepTrash = new Item { K = Kind.Sep, Life = 1 }, sepStat = new Item { K = Kind.Sep, Life = 1 };
-    public readonly TrayHost Tray = new TrayHost(); TrayFlyout flyTray; Menu menu; Osd osd; Sensor sensor; DeskWatch desk; uint confThread; IntPtr confWin; int confAt, lightAt; float light = -1; int spawned; bool panel, seen; readonly N.WinEventProc evp; readonly List<IntPtr> hooks = new List<IntPtr>(); uint shellMsg; IntPtr lastFg;
+    public readonly TrayHost Tray = new TrayHost(); TrayFlyout flyTray; Band band; Menu menu; Osd osd; Sensor sensor; DeskWatch desk; uint confThread; IntPtr confWin; int confAt, lightAt; float light = -1; int spawned; bool panel, seen; string started = ""; readonly N.WinEventProc evp; readonly List<IntPtr> hooks = new List<IntPtr>(); uint shellMsg; IntPtr lastFg, lastApp;
     Spring hoverS, slideS = new Spring { X = 1, To = 1 }, statS; double labA, zoneA, zoneX, zoneW; Item label; double hover { get { return Math.Max(0, hoverS.X); } } double slide { get { return slideS.X; } }
     double mx = -1, pillL, pillW, itemsW, statW, icon, pad, gap, sepW, pillH, bottom, growth; int mouseX = -1, mouseY, hot = -1, hotStat = -1, down = -1, downStat = -1, downX, downY; bool inside, covered, full, reveal, dragging, quitting, appbar; string clock = "", date = ""; long trashN = -1;
     double[] sx = new double[6]; // inizio di: app in background, rete, volume, batteria, orologio, fine
@@ -29,8 +29,8 @@ sealed class Dock : GlassWindow {
         Make("LiquidDock", false); Metrics(); LoadPins(); flyTray = new TrayFlyout(Tray); menu = new Menu(); sensor = new Sensor(this); osd = new Osd { Set = (k, v) => { if (k == 0) { Status.SetVol((float)v); Dirty = true; } else Status.SetBright((float)v); } };
         shellMsg = N.RegisterWindowMessageW("SHELLHOOK"); N.RegisterShellHookWindow(Hwnd); N.WTSRegisterSessionNotification(Hwnd, 0); var gb = new Guid("8ffee2c6-2d01-46be-adb9-398addc5b4ff"); N.RegisterPowerSettingNotification(Hwnd, ref gb, 0);
         foreach (var r in new[] { new uint[] { 3, 3 }, new uint[] { 0xB, 0xB }, new uint[] { 0x16, 0x17 } }) hooks.Add(N.SetWinEventHook(r[0], r[1], IntPtr.Zero, evp, 0, 0, 2));
-        Tray.Changed = () => { Rebuild(); flyTray.Refresh(); }; Tray.Repaint = () => { if (flyTray.Visible) flyTray.Dirty = true; }; if (!App.Test) { Tray.Start(); Tray.HideTaskbar(); Adopt(); Tray.Announce(); }
-        Status.Poll(); Clock(); Sync(); Show(); Cache.Ask(new List<string> { "TUTTE\t\t" + App.Dip(56) + "\t0\t" + (App.Dark ? 1 : 0) }); sensor.Fit(); N.SetTimer(Hwnd, (IntPtr)1, 2000, IntPtr.Zero); N.SetTimer(Hwnd, (IntPtr)4, 6000, IntPtr.Zero); N.SetTimer(Hwnd, (IntPtr)5, 400, IntPtr.Zero);
+        Tray.Changed = () => { Rebuild(); flyTray.Refresh(); }; Tray.Repaint = () => { if (flyTray.Visible) flyTray.Dirty = true; }; if (!App.Test) { Tray.Start(); band = new Band { Changed = Notes }; band.Mine(Tray.Hwnd); Tray.HideTaskbar(); Adopt(); band.Adopt(Tray.Real); Tray.Announce(); }
+        Status.Poll(); Clock(); Sync(); if (band != null) { uint again = N.RegisterWindowMessageW("TaskbarButtonCreated"); foreach (var i in all) foreach (var h in i.Wins) N.PostMessageW(h, again, IntPtr.Zero, IntPtr.Zero); } Show(); Cache.Ask(new List<string> { "TUTTE\t\t" + App.Dip(56) + "\t0\t" + (App.Dark ? 1 : 0) }); sensor.Fit(); N.SetTimer(Hwnd, (IntPtr)1, 2000, IntPtr.Zero); N.SetTimer(Hwnd, (IntPtr)4, 6000, IntPtr.Zero); N.SetTimer(Hwnd, (IntPtr)5, 400, IntPtr.Zero);
         desk = new DeskWatch(Hwnd); if (Config.Desk && !App.Test) desk.Start();
     }
     // Se la barra di Windows riservava spazio, lo si libera e lo si riserva per il Dock.
@@ -52,7 +52,7 @@ sealed class Dock : GlassWindow {
         } finally { if (Tray.Hwnd != IntPtr.Zero && !quitting) { Tray.Front(); N.SetTimer(Hwnd, (IntPtr)8, 300, IntPtr.Zero); } } // Explorer in risposta rimostra la sua barra: la si rinasconde
     }
     public void Quit() {
-        if (quitting) return; quitting = true; if (desk != null) desk.Stop(); foreach (var h in hooks) N.UnhookWinEvent(h); if (showHook != IntPtr.Zero) N.UnhookWinEvent(showHook); if (!App.Test) { try { Reserve(false); if (Tray.Hwnd != IntPtr.Zero) N.DestroyWindow(Tray.Hwnd); TrayHost.RestoreAll(); Program.Clean(); } catch (Exception e) { Log.Write(e); } } Hide(); N.PostQuitMessage(0);
+        if (quitting) return; quitting = true; if (desk != null) desk.Stop(); foreach (var h in hooks) N.UnhookWinEvent(h); if (showHook != IntPtr.Zero) N.UnhookWinEvent(showHook); if (!App.Test) { try { Reserve(false); if (Tray.Hwnd != IntPtr.Zero) N.DestroyWindow(Tray.Hwnd); TrayHost.RestoreAll(); if (band != null) N.DestroyWindow(band.Hwnd); Program.Clean(); } catch (Exception e) { Log.Write(e); } } Hide(); N.PostQuitMessage(0);
     }
 
     // --- Misure -----------------------------------------------------------------
@@ -100,6 +100,9 @@ sealed class Dock : GlassWindow {
         double life = Math.Min(1.08, i.Life), s = icon * i.S * (.3 + .7 * life) * (1 - .11 * i.Press.X) * (1 + .13 * i.Lift.X), f = i.Jump < 0 ? 0 : i.Jump - Math.Floor(i.Jump), jump = 4 * f * (1 - f) * icon * .52 * i.JumpH, cx = i.X + i.W / 2 + i.Off.X, foot = icon * i.S * .055 * i.Press.X;
         if (i.Icon != null) Draw.Image(Cv, i.Icon, cx - s / 2, floor - s - jump - foot - App.Dip(9) * i.Lift.X, s, Math.Min(1, life) * i.Seen, 1 - .22 * Math.Max(0, i.Press.X));
         if (i.Dot > .01) { double d = Math.Max(3, U(4)), w = d + U(8) * i.Act; Draw.Round(Cv, cx - w / 2, py + pillH - U(7.5), w, d, d / 2, i.Alert ? 0xFF9F0A : ink, i.Dot * (i.Alert ? 1 : .55 + .42 * i.Act)); } // il puntino si allunga sull'app in primo piano
+        if (i.Note == null || i.Icon == null) return; double top = floor - s - jump - foot - App.Dip(9) * i.Lift.X, al = Math.Min(1, life) * i.Seen;
+        if (i.BarA > .01) { double bw = s * .66, bh = Math.Max(3, s * .085), bx = cx - bw / 2, by = top + s * .80; Draw.Round(Cv, bx - 1, by - 1, bw + 2, bh + 2, bh / 2 + 1, 0, .50 * i.BarA * al); Draw.Round(Cv, bx, by, bw, bh, bh / 2, 0xFFFFFF, .28 * i.BarA * al); int st = i.Note.State; if (st != 1) Draw.Round(Cv, bx, by, Math.Max(bh, bw * i.Bar), bh, bh / 2, st == 4 ? 0xFF453Au : st == 8 ? 0xFFD60Au : 0x30D158u, i.BarA * al); else Draw.Round(Cv, bx, by, bw, bh, bh / 2, 0x30D158, .55 * i.BarA * al); }
+        if (i.NoteA > .01 && i.Shown != null) { double z = s * .46 * (.6 + .4 * i.NoteA); Draw.Image(Cv, i.Shown, cx + s * .47 - z * .74, top + s * .03 - z * .22, z, i.NoteA * al, 1); }
     }
     void Label(Item i, double floor) {
         var g = Text.Get(i.Name, Text.UI, App.Dip(13), 500, App.Dip(240)); if (g == null) return; int w = g.W + App.Dip(22), h = App.Dip(28); double a = Math.Min(1, labA), x = Math.Max(2, Math.Min(W - w - 2, i.X + i.Off.X + (i.W - w) / 2)), y = floor - icon * i.S - h - App.Dip(6) + (1 - a) * App.Dip(7);
@@ -126,7 +129,7 @@ sealed class Dock : GlassWindow {
         if (!App.Motion) dt = 1; bool a; slideS.To = Shown ? 0 : 1; a = slideS.Step(dt, Shown ? 330 : 260, Shown ? .80 : 1); hoverS.To = inside && Shown ? 1 : 0; a |= hoverS.Step(dt, 340, hoverS.To > 0 ? .82 : 1); a |= statS.Step(dt, 300, .9, .2); if (inside && mouseX >= 0) { double d = mouseX - mx; if (Math.Abs(d) > .3) { mx += d * (1 - Math.Exp(-38 * dt)); a = true; } else mx = mouseX; }
         bool gone = false; for (int n = 0; n < all.Count; n++) {
             var i = all[n]; i.Press.To = n == down && !dragging ? 1 : 0; i.Lift.To = n == down && dragging ? 1 : 0; a |= i.Press.Step(dt, 900, .55, .003); a |= i.Lift.Step(dt, 420, .62, .003); if (i.Lift.To == 0) a |= i.Off.Step(dt, 300, .78, .2); a |= i.L.Step(dt, i.L.To > 0 ? 260 : 320, i.L.To > 0 ? .72 : 1, .003); if (i.Dying && i.Life < .02) gone = true; if (i.K == Kind.Sep) continue;
-            a |= Ease(ref i.Dot, i.Running ? 1 : 0, 12, dt); a |= Ease(ref i.Act, i.Running && i.Wins.Contains(lastFg) ? 1 : 0, 14, dt); a |= Ease(ref i.Seen, i.Icon != null ? 1 : 0, 14, dt);
+            a |= Ease(ref i.Dot, i.Running ? 1 : 0, 12, dt); a |= Ease(ref i.Act, i.Running && i.Wins.Contains(lastFg) ? 1 : 0, 14, dt); a |= Ease(ref i.Seen, i.Icon != null ? 1 : 0, 14, dt); if (i.Note != null) { bool nt = i.Note.Icon != null, br = i.Note.State != 0; if (nt) i.Shown = i.Note.Icon; a |= Ease(ref i.NoteA, nt ? 1 : 0, 16, dt); a |= Ease(ref i.BarA, br ? 1 : 0, 10, dt); if (br) a |= Ease(ref i.Bar, i.Note.Part, 9, dt); else if (i.BarA == 0) i.Bar = 0; }
             if (i.Jump >= 0) { double was = i.Jump; i.Jump += dt * (i.Settle ? 2.7 : 1.62); if (Math.Floor(i.Jump) > Math.Floor(was)) { if (i.Settle) { i.Jump = -1; i.Settle = false; i.JumpH = 1; } else if (i.Jump >= 7 || i.Running && !i.Alert || i.Alert && i.Jump >= 3) { i.Settle = true; i.JumpH = .22; } } a = true; } // salta finche' l'app non si apre, poi un ultimo rimbalzo piccolo
         }
         if (gone) { run.RemoveAll(i => i.Dying && i.Life < .02); Rebuild(); a = true; }
@@ -147,22 +150,26 @@ sealed class Dock : GlassWindow {
     }
     public void Press(int x, int y) { Mouse(x, y); down = hot; downStat = hotStat; downX = x; downY = y; if (Flyout.Current != null) { bool same = down >= 0 && Flyout.Current.Owner == (object)all[down] || downStat == 0 && Flyout.Current == flyTray; Flyout.Current.Close(); if (same) down = downStat = -1; } if (downStat >= 1 || down >= 0 && all[down].K != Kind.Launcher) N.SetTimer(Hwnd, (IntPtr)6, downStat >= 1 ? 420u : 560u, IntPtr.Zero); }
     public void Release(int x, int y) {
-        N.KillTimer(Hwnd, (IntPtr)6); int d = down, s = downStat; down = downStat = -1; if (dragging) { dragging = false; N.ReleaseCapture(); SavePins(); Dirty = true; Leave(); return; } Mouse(x, y); if (d >= 0 && d == hot) Click(all[d], N.GetAsyncKeyState(16) < 0); else if (s >= 0 && s == hotStat) ClickStat(s); Dirty = true;
+        N.KillTimer(Hwnd, (IntPtr)6); int d = down, s = downStat; down = downStat = -1; if (dragging) { dragging = false; N.ReleaseCapture(); SavePins(); Dirty = true; Leave(); return; } Mouse(x, y); if (d >= 0 && d == hot) { bool sh = N.GetAsyncKeyState(16) < 0; Click(all[d], sh, sh && N.GetAsyncKeyState(17) < 0); } else if (s >= 0 && s == hotStat) ClickStat(s); Dirty = true;
     }
     public void Leave() {
         if (dragging) return; POINT p; N.GetCursorPos(out p); if (Flyout.Current == null && Near(p)) { N.SetTimer(Hwnd, (IntPtr)3, 120, IntPtr.Zero); return; } // ancora sulla pillola: si ricontrolla tra poco
         inside = false; hot = hotStat = down = -1; Dirty = true; Cover();
     }
     bool Near(POINT p) { return p.x >= X + pillL && p.x <= X + pillL + pillW && p.y >= App.Screen.b - (int)(pillH + bottom) && p.y < App.Screen.b + 2; }
-    public void Reveal() { if (full) return; reveal = true; N.SetTimer(Hwnd, (IntPtr)3, 120, IntPtr.Zero); Dirty = true; }
+    public void Reveal() { if (full) return; reveal = true; N.SetTimer(Hwnd, (IntPtr)3, 120, IntPtr.Zero); Dirty = true; Trash(4000); }
     int Top { get { return App.Screen.b - (int)(pillH + bottom) - App.Dip(10); } }
     int CenterOf(Item i) { return X + (int)(i.X + i.W / 2); }
 
-    void Click(Item i, bool fresh) {
+    void Click(Item i, bool fresh, bool admin = false) {
         i.Alert = false; if (i.K == Kind.Launcher) { Panel("LiquidDockLauncher", "--launcher " + (App.Screen.b - Top) + " " + CenterOf(launch)); return; } if (i.K == Kind.Trash) { Shell.Run("shell:RecycleBinFolder"); return; }
-        if (i.Wins.Count == 0 || fresh) { Start(i); return; } if (i.Wins.Count == 1) { var h = i.Wins[0]; if (h == N.GetAncestor(N.GetForegroundWindow(), 3) && !N.IsIconic(h)) Shell.Minimize(h); else Shell.Activate(h); return; } menu.OpenAt(CenterOf(i), Top, WindowsOf(i), i);
+        if (i.Wins.Count == 0 || fresh) { Start(i, admin); return; } if (i.Wins.Count == 1) { var h = i.Wins[0]; if (h == N.GetAncestor(N.GetForegroundWindow(), 3) && !N.IsIconic(h)) Shell.Minimize(h); else Shell.Activate(h); return; } menu.OpenAt(CenterOf(i), Top, WindowsOf(i), i);
     }
-    void Start(Item i) { i.Jump = 0; i.JumpH = 1; i.Settle = false; Shell.Run(i.Target); Dirty = true; }
+    void Start(Item i, bool admin = false) { i.Jump = 0; i.JumpH = 1; i.Settle = false; if (admin && Cache.Admin(i.Target)) Shell.Admin(i.Target); else Shell.Run(i.Target); Dirty = true; } // Ctrl+Maiusc+clic: come amministratore, come nella barra di Windows
+    void Nth(int n, bool fresh, bool admin) { // Windows+1...9, 0: le app nell'ordine di questa barra
+        var l = all.FindAll(q => q.K == Kind.App && !q.Dying); if (n > l.Count) return; var i = l[n - 1]; App.Nudge(); if (fresh || i.Wins.Count < 2) { Click(i, fresh, admin); return; }
+        int at = i.Wins.IndexOf(N.GetAncestor(N.GetForegroundWindow(), 3)); Shell.Activate(i.Wins[at < 0 ? i.Wins.Count - 1 : (at + 1) % i.Wins.Count]); // piu' finestre: l'ultima usata, poi una dopo l'altra
+    }
     List<Entry> WindowsOf(Item i) { var l = new List<Entry>(); foreach (var h in i.Wins) { var w = h; string t = N.Title(w); l.Add(new Entry(t.Length > 0 ? t : i.Name, N.IsIconic(w) ? "\uE921" : "\uE8A7", () => Shell.Activate(w))); } return l; }
     void ClickStat(int s) {
         double o = pillL + pillW - pad - statW; int cx = X + (int)(o + (sx[s] + sx[s + 1]) / 2); if (s == 0) { flyTray.OpenAt(cx, Top); return; }
@@ -172,21 +179,23 @@ sealed class Dock : GlassWindow {
     // Pagina di dettaglio del centro: 1 reti, 2 audio, 3 batteria, 4 calendario.
     void Page(int s) {
         int p = s == 1 ? 1 : s == 2 ? 3 : s == 3 ? 4 : 5; if (Open("LiquidDockCentro")) { N.PostMessageW(N.FindWindowW("LiquidDockCentro", null), App.WM_PAGE, (IntPtr)p, IntPtr.Zero); return; } double o = pillL + pillW - pad - statW;
-        if (spawned != 0 && Environment.TickCount - spawned < 900) { pageAsk = p; pageTry = 0; N.SetTimer(Hwnd, (IntPtr)7, 30, IntPtr.Zero); return; } // si sta gia' aprendo: appena c'e' gli si dice dove andare
+        if (spawned != 0 && started == "LiquidDockCentro" && Environment.TickCount - spawned < 900) { pageAsk = p; pageTry = 0; N.SetTimer(Hwnd, (IntPtr)7, 30, IntPtr.Zero); return; } // si sta gia' aprendo: appena c'e' gli si dice dove andare
         spawned = 0; Panel("LiquidDockCentro", "--centro " + (X + (int)(pillL + pillW)) + " " + Top + " " + Centro.Names[p] + " " + (X + (int)(o + (sx[s] + sx[s + 1]) / 2)));
     }
-    static bool Open(string cls) { IntPtr h = N.FindWindowW(cls, null); return h != IntPtr.Zero && N.IsWindowVisible(h) && N.GetWindowTextLengthW(h) == 0; } // con un titolo = si sta gia' chiudendo
+    public static bool Open(string cls) { IntPtr h = N.FindWindowW(cls, null); return h != IntPtr.Zero && N.IsWindowVisible(h) && N.GetWindowTextLengthW(h) == 0; } // con un titolo = si sta gia' chiudendo
     // Launcher e centro notifiche sono processi a parte: un secondo clic li chiude.
     void Panel(string cls, string args) {
-        if (Open(cls)) { N.PostMessageW(N.FindWindowW(cls, null), 0x10, IntPtr.Zero, IntPtr.Zero); return; } if (spawned != 0 && Environment.TickCount - spawned < 600) return;
-        spawned = Environment.TickCount | 1; Capturer.Hold(900); if (Shell.Self(args)) { panel = true; Reveal(); }
+        if (Open(cls)) { started = ""; WinKey.Cancel(); N.PostMessageW(N.FindWindowW(cls, null), 0x10, IntPtr.Zero, IntPtr.Zero); return; } if (spawned != 0 && Environment.TickCount - spawned < 600 && started == cls) return; started = cls; // si sta gia' aprendo
+       
+        spawned = Environment.TickCount | 1; Capturer.Hold(900); if (!Shell.Self(args)) WinKey.Cancel(); else { panel = true; seen = false; N.SetTimer(Hwnd, (IntPtr)3, 120, IntPtr.Zero); Reveal(); } // il timer 3 si accorge quando il pannello si chiude, anche se davanti c'e' un video a schermo intero
     }
     void Context() {
         var l = new List<Entry>(); object owner = this; int cx = X + mouseX;
         if (hot >= 0) {
-            var i = all[hot]; owner = i; cx = CenterOf(i); if (i.K == Kind.Trash) { l.Add(new Entry("Apri", "\uE838", () => Shell.Run("shell:RecycleBinFolder"))); l.Add(new Entry("Svuota il Cestino\u2026", "\uE74D", () => App.Sta(() => N.SHEmptyRecycleBinW(IntPtr.Zero, null, 0))) { On = trashN > 0 }); }
+            var i = all[hot]; owner = i; cx = CenterOf(i); if (i.K == Kind.Trash) { l.Add(new Entry("Apri", "\uE838", () => Shell.Run("shell:RecycleBinFolder"))); l.Add(new Entry("Svuota il Cestino\u2026", "\uE74D", () => App.Sta(() => { N.SHEmptyRecycleBinW(IntPtr.Zero, null, 0); trashAt = 0; })) { On = trashN > 0 }); }
             else if (i.K == Kind.App) {
-                l.AddRange(WindowsOf(i)); if (l.Count > 0) l.Add(new Entry { Sep = true }); l.Add(new Entry(i.Running ? "Nuova finestra" : "Apri", "\uE8A7", () => Start(i)));
+                l.AddRange(WindowsOf(i)); if (l.Count > 0) l.Add(new Entry { Sep = true }); l.Add(new Entry(i.Running ? "Nuova finestra" : "Apri", "\uE8A7", () => Start(i))); if (Cache.Admin(i.Target)) l.Add(new Entry("Esegui come amministratore", "\uE7EF", () => Start(i, true)));
+                if (i.Exe.Length > 3 && !i.Aumid.Contains("_crx_") && !i.Exe.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(i.Exe)) l.Add(new Entry("Apri percorso file", "\uE838", () => Shell.Reveal(i.Exe)));
                 if (i.Pin != null) l.Add(new Entry("Rimuovi dal Dock", "\uE77A", () => Glide(() => { pins.Remove(i); i.Pin = null; if (!run.Contains(i)) run.Add(i); if (!i.Running) { i.Dying = true; i.L.To = 0; } SavePins(); }))); else l.Add(new Entry("Mantieni nel Dock", "\uE718", () => Glide(() => { run.Remove(i); i.Pin = i.Target; pins.Add(i); SavePins(); })));
                 if (i.Running) l.Add(new Entry(i.Wins.Count > 1 ? "Chiudi tutte le finestre" : "Chiudi", "\uE711", () => { foreach (var h in i.Wins.ToArray()) N.PostMessageW(h, 0x112, (IntPtr)0xF060, IntPtr.Zero); }));
             }
@@ -196,7 +205,7 @@ sealed class Dock : GlassWindow {
             l.Add(new Entry("Nascondi quando \u00e8 coperto", "", () => { Config.Auto = !Config.Auto; Config.Save(); if (!App.Test) Reserve(!Config.Auto); Cover(); }) { Check = Config.Auto });
             l.Add(new Entry("Ingrandisci le icone", "", () => { Config.Zoom = Config.Zoom > 1.01 ? 1 : 1.4; Config.Save(); Reload(); }) { Check = Config.Zoom > 1.01 });
             l.Add(new Entry { Sep = true }); double[] sz = { 34, 42, 50 }; string[] nm = { "Barra piccola", "Barra media", "Barra grande" }; for (int n = 0; n < 3; n++) { double v = sz[n]; l.Add(new Entry(nm[n], "", () => { Config.Icon = v; Config.Save(); Reload(); }) { Check = Math.Abs(Config.Icon - v) < 4 }); } l.Add(new Entry { Sep = true });
-            l.Add(new Entry("Gestione attivit\u00e0", "\uE9D9", () => Shell.Tool("taskmgr.exe", ""))); l.Add(new Entry("Impostazioni di Windows", "\uE770", () => Shell.Run("ms-settings:"))); l.Add(new Entry { Sep = true }); l.Add(new Entry("Torna alla barra di Windows", "\uE7E8", Quit));
+            l.Add(new Entry("Mostra desktop", "\uE75B", () => N.PostMessageW(Tray.Real, 0x111, (IntPtr)407, IntPtr.Zero))); l.Add(new Entry("Gestione attivit\u00e0", "\uE9D9", () => Shell.Tool("taskmgr.exe", ""))); l.Add(new Entry("Impostazioni di Windows", "\uE770", () => Shell.Run("ms-settings:"))); l.Add(new Entry { Sep = true }); l.Add(new Entry("Torna alla barra di Windows", "\uE7E8", Quit));
         }
         menu.OpenAt(cx, Top, l, owner);
     }
@@ -216,13 +225,20 @@ sealed class Dock : GlassWindow {
     void Sync() {
         var wins = Shell.List(); wins.Reverse(); var olds = new List<Item>(pins); olds.AddRange(run); var had = new Dictionary<Item, int>(); foreach (var i in olds) { had[i] = i.Wins.Count; i.Wins.Clear(); }
         foreach (var w in wins) {
-            if (string.IsNullOrEmpty(w.Exe) && w.Aumid.Length == 0) continue; bool pwa = w.Aumid.Contains("_crx_"), uwp = w.Exe.EndsWith(@"\ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase); Item f = olds.Find(i => Eq(i.Aumid, w.Aumid)); if (f == null && !pwa && !uwp) f = olds.Find(i => Eq(i.Exe, w.Exe) && !i.Aumid.Contains("_crx_"));
+            if (string.IsNullOrEmpty(w.Exe) && w.Aumid.Length == 0 || w.Exe.EndsWith(@"\ShellHost.exe", StringComparison.OrdinalIgnoreCase)) continue; // ShellHost: riquadri di Windows, non un'app
+            bool pwa = w.Aumid.Contains("_crx_"), uwp = w.Exe.EndsWith(@"\ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase); Item f = olds.Find(i => Eq(i.Aumid, w.Aumid)); if (f == null && !pwa && !uwp) f = olds.Find(i => Eq(i.Exe, w.Exe) && !i.Aumid.Contains("_crx_"));
             if (f == null) { string t = w.Aumid.Length > 0 ? @"shell:AppsFolder\" + w.Aumid : w.Exe; var v = Cache.Info(t); if (w.Aumid.Length > 0 && v != null && v[0].Length == 0 && !uwp && w.Exe.Length > 0) { t = w.Exe; v = Cache.Info(t); } // identificativo non registrato: si usa l'eseguibile
                 f = new Item { Target = t, Exe = uwp ? "" : w.Exe, Aumid = w.Aumid, Name = v != null && v[0].Length > 0 && !(pwa && t == w.Exe) ? v[0] : pwa || uwp ? N.Title(w.H) : Path.GetFileNameWithoutExtension(w.Exe) }; run.Add(f); olds.Add(f); }
             f.Wins.Add(w.H);
         }
-        foreach (var i in run) { i.Dying = i.Wins.Count == 0; i.L.To = i.Dying ? 0 : 1; } foreach (var i in olds) if (i.Wins.Count == 0) i.Alert = false; Rebuild(); Cover(wins);
+        foreach (var i in run) { i.Dying = i.Wins.Count == 0; i.L.To = i.Dying ? 0 : 1; } foreach (var i in olds) if (i.Wins.Count == 0) i.Alert = false; Rebuild(); Newcomers(wins); Cover(wins);
     }
+    void Notes() { foreach (var i in all) if (i.K == Kind.App) i.Note = band.Of(i.Wins) ?? (i.Note == null ? null : new Badge()); Dirty = true; }
+    readonly HashSet<uint> met = new HashSet<uint>(); readonly List<uint> recent = new List<uint>(); bool counted; // programmi gia' visti, e quelli appena aperti da ricontrollare
+    void Newcomers(List<AppWin> wins) {
+        if (band == null) return; foreach (var w in wins) { uint p; N.GetWindowThreadProcessId(w.H, out p); if (!met.Add(p) || !counted || w.Exe.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase)) continue; recent.Add(p); N.SetTimer(Hwnd, (IntPtr)11, 4000, IntPtr.Zero); } counted = true; band.Prune(); Notes();
+    }
+    void Guard() { if (band == null || quitting) return; Tray.Front(); guard = Environment.TickCount; N.SetTimer(Hwnd, (IntPtr)10, 10, IntPtr.Zero); } int guard;
     void Cover() { Cover(null); }
     void Cover(List<AppWin> wins) {
         IntPtr fg = N.GetForegroundWindow(); bool f = Shell.Fullscreen(fg), c = false; if (Config.Auto && !f) { if (wins == null) wins = Shell.List(false); double w = itemsW + statW + 2 * pad, l = App.Screen.l + (App.Screen.r - App.Screen.l - w) / 2, t = App.Screen.b - pillH - bottom; foreach (var i in wins) if (!i.Min && i.Rc.l < l + w - 3 && i.Rc.r > l + 3 && i.Rc.b > t + 3 && i.Rc.t < App.Screen.b) { c = true; break; } }
@@ -231,11 +247,11 @@ sealed class Dock : GlassWindow {
     int IconS { get { return App.Dip(Config.Icon * Math.Max(1.02, Config.Zoom)); } }
     static string IconKey(Item i) { return i.K == Kind.Launcher ? "launcher" : i.Target; }
     void Icons_() {
-        var ask = new List<string>(); int s = IconS, b = (int)Math.Round(icon); foreach (var i in all) { if (i.K == Kind.Sep || i.Asked) continue; i.Asked = true; string k = IconKey(i); var m = Cache.Load(k, s, b, App.Dark); if (m != null) i.Icon = m; if (m == null || Cache.Stale(k, s, b, App.Dark) || i.K == Kind.App && Cache.Info(i.Target) == null) ask.Add(Cache.Line(k, i.Exe, s, b, App.Dark)); }
+        var ask = new List<string>(); int s = IconS, b = (int)Math.Round(icon); foreach (var i in all) { if (i.K == Kind.Sep || i.Asked) continue; i.Asked = true; string k = IconKey(i); var m = Cache.Load(k, s, b, App.Dark); if (m != null) i.Icon = m; if (m == null || Cache.Stale(k, s, b, App.Dark) || i.K == Kind.App && Cache.Partial(i.Target)) ask.Add(Cache.Line(k, i.Exe, s, b, App.Dark)); }
         if (App.Offscreen && ask.Count > 0) { string f = Path.GetTempFileName(); File.WriteAllLines(f, ask); Cache.Serve(f); Loaded(); } else Cache.Ask(ask);
     }
     void Loaded() { // il processo di servizio ha finito qualcosa
-        int s = IconS, b = (int)Math.Round(icon); bool redo = false; foreach (var i in all) { if (i.K == Kind.Sep) continue; if (i.Icon == null || i.Icon.S != s || i.Icon.SmallS != b) { var m = Cache.Load(IconKey(i), s, b, App.Dark); if (m != null) i.Icon = m; } if (i.K == Kind.App) { string n = i.Name, x = i.Exe; Known(i); if (n != i.Name) Dirty = true; if (x != i.Exe) N.SetTimer(Hwnd, (IntPtr)2, 200, IntPtr.Zero); if (i.Pin == null && i.Icon == null && i.Exe.Length > 0 && i.Target != i.Exe) { var v = Cache.Info(i.Target); if (v != null && v[0].Length == 0) { i.Target = i.Exe; i.Asked = false; redo = true; } } } }
+        int s = IconS, b = (int)Math.Round(icon); bool redo = false; foreach (var i in all) { if (i.K == Kind.Sep) continue; if (i.Icon == null || i.Icon.S != s || i.Icon.SmallS != b) { var m = Cache.Load(IconKey(i), s, b, App.Dark); if (m != null) i.Icon = m; } if (i.K == Kind.App) { string n = i.Name, x = i.Exe; Known(i); if (n != i.Name) Dirty = true; if (x != i.Exe) N.SetTimer(Hwnd, (IntPtr)2, 200, IntPtr.Zero); if (i.Pin == null && i.Exe.Length > 0 && i.Target != i.Exe) { var v = Cache.Info(i.Target); if (v != null && v[0].Length == 0) { i.Target = i.Exe; i.Asked = false; redo = true; } } } }
         if (redo) Icons_(); Dirty = true;
     }
     // Modifiche in arrivo dalla finestra delle impostazioni: applicate subito e salvate.
@@ -252,7 +268,12 @@ sealed class Dock : GlassWindow {
     public void Reload() { Text.Reset(); foreach (var i in all) { i.Asked = false; i.Icon = null; } App.ReadSystem(); Metrics(); Rebuild(); sensor.Fit(); if (!App.Test) Reserve(!Config.Auto); Dirty = true; if (Bd.Frozen && slideS.X < .5) Regrab(); }
     void Clock() { var n = DateTime.Now; string c = n.ToString("HH:mm"), d = n.ToString("ddd d MMM"); if (c != clock || d != date) { clock = c; date = d; if (all.Count > 0) Rebuild(); } }
 
-    void OnEvent(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint th, uint t) { if (obj != 0) return; if (ev == 0x8002) { if (h == Tray.Real && !quitting) { Tray.HideTaskbar(); Tray.Front(); } else if (N.Cls(h) == "XamlExplorerHostIslandWindow") Native(h, th); return; } if (ev == 3) Fg(h); N.SetTimer(Hwnd, (IntPtr)2, 140, IntPtr.Zero); }
+    void OnEvent(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint th, uint t) { if (obj != 0 || quitting) return; if (ev == 0x8002) { if (h == Tray.Real && !quitting) { Tray.HideTaskbar(); Tray.Front(); } else if (N.Cls(h) == "XamlExplorerHostIslandWindow") Native(h, th); return; } if (ev == 3) { Guard(); if (StartOver(h)) { WinKey.Keep(); Click(launch, false); } Fg(h); } N.SetTimer(Hwnd, (IntPtr)2, 140, IntPtr.Zero); }
+    // Con davanti un'app aperta come amministratore Windows non fa vedere i tasti agli altri programmi e il tasto Windows apre il menu Start: al suo posto si apre il pannello.
+    bool StartOver(IntPtr h) {
+        if (!WinKey.On || App.Test || !N.IsWindow(lastApp) || N.Cls(h) != "Windows.UI.Core.CoreWindow" || !Shell.Elevated(lastApp) || Shell.Elevated(Hwnd)) return false; string e = Path.GetFileName(Shell.ExeOf(h));
+        return (e.Equals("StartMenuExperienceHost.exe", StringComparison.OrdinalIgnoreCase) || e.Equals("SearchHost.exe", StringComparison.OrdinalIgnoreCase)) && !Open("LiquidDockLauncher");
+    }
     // Riquadro di Windows (cuffie, luminosita'): si riconosce dal nome del suo thread e lo si sostituisce col nostro.
     void Native(IntPtr h, uint th) {
         if (th != confThread) { IntPtr t = N.OpenThread(0x800, false, th), s; if (t == IntPtr.Zero) return; string n = ""; if (N.GetThreadDescription(t, out s) >= 0 && s != IntPtr.Zero) { n = Marshal.PtrToStringUni(s); N.LocalFree(s); } N.CloseHandle(t); if (App.Test) Log.Write("[prova] finestra di Explorer: " + n); if (n.IndexOf("HardwareConfirmator", StringComparison.OrdinalIgnoreCase) < 0) return; confThread = th; }
@@ -260,16 +281,21 @@ sealed class Dock : GlassWindow {
     }
     void Light() { if (confAt != 0 && lightAt != 0 && Math.Abs(confAt - lightAt) < 1500) { N.ShowWindowAsync(confWin, 0); Box(1); confAt = 0; } }
     void Box(int k) { osd.Pop(k, k == 0 ? Math.Max(0, Status.Vol) : light, k == 0 && (Status.Mute || Status.Vol < 0), App.Screen.b - BarHeight - App.Dip(14)); Dirty = true; }
-    void Fg(IntPtr h) { h = N.GetAncestor(h, 3); lastFg = h; foreach (var i in all) if (i.Alert && i.Wins.Contains(h)) i.Alert = false; Dirty = true; }
+    void Fg(IntPtr h) { h = N.GetAncestor(h, 3); lastFg = h; string c = N.Cls(h); if (c == "LiquidDockLauncher") { seen = true; started = ""; WinKey.Flush(); } if (c != "Shell_TrayWnd" && c != "ForegroundStaging" && c != "Windows.UI.Core.CoreWindow") lastApp = h; // finestre di servizio di Windows che passano davanti per un attimo
+        foreach (var i in all) if (i.Alert && i.Wins.Contains(h)) i.Alert = false; Dirty = true; }
+    public void Edge(uint m, IntPtr w, int x, int y) { On(m, w, N.Pack(x, y)); } // dalla striscia sul bordo
     protected override IntPtr On(uint m, IntPtr w, IntPtr l) {
+        if (quitting && (m == 0x113 || m == shellMsg)) return IntPtr.Zero; // la barra di Windows e' gia' tornata: non la si tocca piu'
         if (App.Test && m != 0x113) App.Count("msg " + m.ToString("x") + (m == shellMsg ? " shell " + w : ""));
-        if (m == shellMsg && m != 0) { int c = (int)(w.ToInt64() & 0x7FFF); if (c == 1 || c == 2 || c == 13) N.SetTimer(Hwnd, (IntPtr)2, 140, IntPtr.Zero); else if (c == 6 && (w.ToInt64() & 0x8000) != 0) foreach (var i in all) if (i.Wins.Contains(l) && l != N.GetForegroundWindow()) { if (!i.Alert) { i.Jump = 0; i.JumpH = 1; i.Settle = false; } i.Alert = true; Dirty = true; } return IntPtr.Zero; }
+        if (m == shellMsg && m != 0) { int c = (int)(w.ToInt64() & 0x7FFF); if (c == 1 || c == 4) Guard(); if (c == 1 || c == 2 || c == 13) N.SetTimer(Hwnd, (IntPtr)2, 140, IntPtr.Zero); else if (c == 6 && (w.ToInt64() & 0x8000) != 0) foreach (var i in all) if (i.Wins.Contains(l) && l != N.GetForegroundWindow()) { if (!i.Alert) { i.Jump = 0; i.JumpH = 1; i.Settle = false; } i.Alert = true; Dirty = true; } return IntPtr.Zero; }
         switch (m) {
             case 0x113:
                 if (w == (IntPtr)9) { desk.Tick(); return IntPtr.Zero; }
+                if (w == (IntPtr)10) { Tray.Front(); if (Environment.TickCount - guard > 150) N.KillTimer(Hwnd, w); return IntPtr.Zero; } // la barra vera si rialza quando si apre una finestra: la si tiene sotto
+                if (w == (IntPtr)11) { N.KillTimer(Hwnd, w); foreach (var p in recent) Tray.Again(p); recent.Clear(); return IntPtr.Zero; }
                 if (w == (IntPtr)8) { N.KillTimer(Hwnd, w); if (!App.Test) { Tray.HideTaskbar(); Tray.Front(); } return IntPtr.Zero; }
-                if (w == (IntPtr)1) { Clock(); if (Status.Poll()) Rebuild(); if (!App.Test) { Tray.HideTaskbar(); Tray.Front(); Adopt(); if (++ticks % 30 == 0) { WinKey.Rearm(); desk.Check(); } } Cover(); Trash(); } else if (w == (IntPtr)2) { N.KillTimer(Hwnd, w); Sync(); }
-                else if (w == (IntPtr)3) { if (panel) { if (Open("LiquidDockLauncher") || Open("LiquidDockCentro") || Environment.TickCount - spawned < 1500 && !seen) { seen |= Open("LiquidDockLauncher") || Open("LiquidDockCentro"); return IntPtr.Zero; } panel = seen = false; } POINT p; N.GetCursorPos(out p); var z = App.Screen; bool here = p.x >= z.l && p.x < z.r && p.y >= z.t && p.y < z.b; if (here && (Near(p) || reveal && p.y >= z.b - 3)) return IntPtr.Zero; if (inside && !dragging) { if (!here || p.x < X || p.x > X + W || p.y < Y + H - pillH - bottom - icon) { inside = false; hot = hotStat = -1; } else return IntPtr.Zero; } reveal = false; N.KillTimer(Hwnd, w); Dirty = true; Cover(); }
+                if (w == (IntPtr)1) { Clock(); if (Status.Poll()) Rebuild(); if (!App.Test) { Tray.HideTaskbar(); Tray.Front(); Adopt(); band.Adopt(Tray.Real); if (++ticks % 30 == 0) { WinKey.Rearm(); desk.Check(); } } Cover(); Trash(); } else if (w == (IntPtr)2) { N.KillTimer(Hwnd, w); Sync(); }
+                else if (w == (IntPtr)3) { if (panel) { if (Open("LiquidDockLauncher") || Open("LiquidDockCentro") || Environment.TickCount - spawned < 1500 && !seen) { seen |= Open("LiquidDockLauncher") || Open("LiquidDockCentro"); return IntPtr.Zero; } panel = seen = false; spawned = 0; } POINT p; N.GetCursorPos(out p); var z = App.Screen; bool here = p.x >= z.l && p.x < z.r && p.y >= z.t && p.y < z.b; if (here && (Near(p) || reveal && p.y >= z.b - 3)) return IntPtr.Zero; if (inside && !dragging) { if (!here || p.x < X || p.x > X + W || p.y < Y + H - pillH - bottom - icon) { inside = false; hot = hotStat = -1; } else return IntPtr.Zero; } reveal = false; N.KillTimer(Hwnd, w); Dirty = true; Cover(); }
                 else if (w == (IntPtr)5) { RECT r; if (N.GetWindowRect(N.GetForegroundWindow(), out r) && (r.l != fr.l || r.t != fr.t || r.r != fr.r || r.b != fr.b)) { fr = r; Cover(); } } // finestra ingrandita o a schermo intero
                 else if (w == (IntPtr)4) { N.KillTimer(Hwnd, w); App.Trim(); }
                 else if (w == (IntPtr)6) { N.KillTimer(Hwnd, w); if (dragging) return IntPtr.Zero; if (downStat >= 1 && downStat == hotStat) { int s = downStat; downStat = -1; Page(s); } else if (down >= 0 && down == hot) { down = -1; Context(); } Dirty = true; } // pressione lunga
@@ -282,7 +308,7 @@ sealed class Dock : GlassWindow {
             case 0x202: Release(N.Lo(l), N.Hi(l)); return IntPtr.Zero;
             case 0x205: Mouse(N.Lo(l), N.Hi(l)); Context(); return IntPtr.Zero;
             case 0x208: if (hot >= 0 && all[hot].K == Kind.App) Start(all[hot]); return IntPtr.Zero;
-            case 0x20A: if (hotStat >= 1 && hotStat <= 3 && Status.Vol >= 0) { Status.SetVol(Status.Vol + .04f * N.Hi(w) / 120f); Box(0); } return IntPtr.Zero;
+            case 0x20A: if (hotStat >= 1 && hotStat <= 3 && Status.Vol >= 0) { Status.Turn(.04f * N.Hi(w) / 120f); Box(0); } return IntPtr.Zero;
             case 0x21: return (IntPtr)3; // MA_NOACTIVATE
             case 0x2B1: { int c = (int)w; if (c == 7) locked = true; else if (c == 8) locked = false; Dirty = true; Bd.Active = false; } return IntPtr.Zero; // schermo bloccato: niente catture
             case WM_TRASH: TrashIs(w.ToInt64()); return IntPtr.Zero;
@@ -290,10 +316,10 @@ sealed class Dock : GlassWindow {
             case App.WM_CONFIG: Change((int)w, (int)l); return IntPtr.Zero;
             case App.WM_DESK: desk.Changed(); return IntPtr.Zero;
             case App.WM_VOLKEY: if (w == (IntPtr)0xAD) Status.ToggleMute(); else Status.Nudge(w == (IntPtr)0xAF ? .02f : -.02f); Box(0); return IntPtr.Zero;
-            case App.WM_WINKEY: WinKey.Ack(); Click(launch, false); return IntPtr.Zero;
+            case App.WM_WINKEY: if (w != IntPtr.Zero) { Nth((int)w, ((int)l & 1) != 0, (int)l == 3); return IntPtr.Zero; } WinKey.Ack(); Click(launch, false); return IntPtr.Zero;
             case 0x4A: { var c = (COPYDATA)Marshal.PtrToStructure(l, typeof(COPYDATA)); if (c.id == (IntPtr)0x4C44 && c.cb > 2 && c.cb < 1024) PinApp(Marshal.PtrToStringUni(c.p, c.cb / 2)); } return (IntPtr)1;
             case App.WM_ICONS: Loaded(); return IntPtr.Zero;
-            case 0x8015: return (IntPtr)(w == IntPtr.Zero ? Tray.Count : w == (IntPtr)1 ? (Shown ? 1 : 0) : w == (IntPtr)20 ? Tray.Items.FindAll(i => i.Ok && i.Icon != null).Count : (int)w >= 10 && (int)w < 15 ? (int)(pillL + pillW - pad - statW + (sx[(int)w - 10] + sx[(int)w - 9]) / 2) : all.Count); // diagnostica
+            case 0x8015: return (IntPtr)(w == IntPtr.Zero ? Tray.Count : w == (IntPtr)1 ? (Shown ? 1 : 0) : w == (IntPtr)20 ? Tray.Items.FindAll(i => i.Ok && i.Icon != null).Count : w == (IntPtr)30 ? NoteOf(l) : w == (IntPtr)50 ? (int)Math.Round(Status.Vol * 100) : w == (IntPtr)99 ? pins.Count : (int)w >= 100 && (int)w < 100 + all.Count ? (int)(all[(int)w - 100].X + all[(int)w - 100].W / 2) : (int)w >= 10 && (int)w < 15 ? (int)(pillL + pillW - pad - statW + (sx[(int)w - 10] + sx[(int)w - 9]) / 2) : all.Count); // diagnostica
             case App.WM_QUIT_APP: case 0x10: Quit(); return IntPtr.Zero;
             case 0x11: if (desk != null) desk.Last(); return (IntPtr)1;
             case 0x16: if (w != IntPtr.Zero) Quit(); return IntPtr.Zero;
@@ -303,23 +329,28 @@ sealed class Dock : GlassWindow {
         }
         return base.On(m, w, l);
     }
-    const uint WM_TRASH = 0x8006; int trashTick; volatile bool trashBusy; bool locked;
-    void Trash() { // contare il Cestino puo' essere lento: ogni 20 secondi e in un thread a parte
-        if (!Shown || trashBusy || trashTick++ % 10 != 0) return; trashBusy = true; IntPtr h = Hwnd;
+    const uint WM_TRASH = 0x8006; volatile int trashAt; volatile bool trashBusy; bool locked;
+    void Trash(int every = 20000) { // contare il Cestino puo' essere lento: ogni 20 secondi, o appena la barra ricompare, e in un thread a parte
+        if (!Shown || trashBusy || App.Offscreen || trashAt != 0 && Environment.TickCount - trashAt < every) return; trashAt = Environment.TickCount | 1; trashBusy = true; IntPtr h = Hwnd;
         ThreadPool.QueueUserWorkItem(o => { try { var r = new RECYCLE { cb = Marshal.SizeOf(typeof(RECYCLE)) }; if (N.SHQueryRecycleBinW(null, ref r) == 0) N.PostMessageW(h, WM_TRASH, (IntPtr)r.count, IntPtr.Zero); } finally { trashBusy = false; } });
     }
     void TrashIs(long n) { if ((n > 0) != (trashN > 0) || trashN < 0) { trash.Target = n > 0 ? "cestino|1" : "cestino|0"; trash.Asked = false; trash.Icon = null; trashN = n; Rebuild(); } trashN = n; }
 
+    int NoteOf(IntPtr h) { foreach (var i in all) if (i.Wins.Contains(h)) return i.Note == null ? 1 : 2 + (i.Note.Icon != null ? 4 : 0) + i.Note.State * 16 + (int)Math.Round(i.Note.Part * 100) * 256; return 0; }
+    public void DemoNotes() { // numeri e avanzamento finti, per l'anteprima
+        int S = 20; for (int k = 0; k < pins.Count; k++) { var b = new Badge(); if (k == 6) using (var d = new Dib(S, S)) { Draw.Round(d, 0, 0, S, S, S / 2.0, 0xF23F43, 1); var t = Text.Get("3", Text.UI, 14, 700); Draw.Text(d, t, (int)Math.Round((S - t.W) / 2.0 + .4), (S - t.H) / 2, 0xFFFFFF, 1); N.GdiFlush(); var p = new uint[S * S]; for (int z = 0; z < p.Length; z++) p[z] = PixelOf(d, z); b.Icon = Icons.Badge(p, S); } else if (k == 5) { b.State = 2; b.Part = .62; } else continue; pins[k].Note = b; pins[k].Shown = b.Icon; pins[k].NoteA = b.Icon != null ? 1 : 0; pins[k].BarA = b.State != 0 ? 1 : 0; pins[k].Bar = b.Part; }
+    }
+    static unsafe uint PixelOf(Dib d, int i) { return d.P[i]; }
     public void Demo(int hotIndex) { Metrics(); LoadPins(); Status.Poll(); Clock(); for (int k = 0; k < pins.Count; k++) if (k % 2 == 0) pins[k].Wins.Add((IntPtr)1); Rebuild(); slideS.Snap(0); foreach (var i in all) { i.Seen = 1; i.L.Snap(i == sepRun && run.Count == 0 ? 0 : 1); i.Dot = i.Running ? 1 : 0; } if (pins.Count > 2) pins[2].Act = pins[2].Running ? 1 : 0; Visible = true; if (hotIndex >= 0) { hoverS.Snap(1); inside = true; label = all[hotIndex]; labA = 1; Layout(); mx = mouseX = (int)((W - (itemsW + statW + 2 * pad)) / 2 + pad + all[hotIndex].BX + icon / 2); hot = hotIndex; } }
 }
 
 // Striscia invisibile di 2 pixel sul bordo basso: fa ricomparire il Dock senza controllare di continuo il mouse.
 sealed class Sensor : Win {
-    readonly Dock dock; bool on; public Sensor(Dock d) { dock = d; Create("LiquidDockBordo", 0x80000u | 0x8 | 0x80 | 0x8000000, 0x80000000u, 0, 0, 1, 1); N.SetLayeredWindowAttributes(Hwnd, 0, 1, 2); }
+    readonly Dock dock; bool on; public Sensor(Dock d) { dock = d; Doubles = true; Create("LiquidDockBordo", 0x80000u | 0x8 | 0x80 | 0x8000000, 0x80000000u, 0, 0, 1, 1); N.SetLayeredWindowAttributes(Hwnd, 0, 1, 2); }
     public void Fit() { var s = App.Screen; N.SetWindowPos(Hwnd, N.TOP, s.l, s.b - 2, s.r - s.l, 2, 0x10); }
     public void Enable(bool v) { if (v == on) return; on = v; N.ShowWindow(Hwnd, v ? 4 : 0); }
     protected override IntPtr On(uint m, IntPtr w, IntPtr l) {
-        if (m == 0x21) return (IntPtr)3; if (m >= 0x200 && m <= 0x205) { int x = N.Lo(l) + App.Screen.l - dock.X, y = dock.H - App.Dip(30); dock.Reveal(); if (m == 0x200) dock.Mouse(x, y); else if (m == 0x201) dock.Press(x, y); else if (m == 0x202) dock.Release(x, y); return IntPtr.Zero; }
+        if (m == 0x21) return (IntPtr)3; if (m >= 0x200 && m <= 0x20A) { int x = N.Lo(l) + App.Screen.l - dock.X, y = dock.H - App.Dip(30); dock.Reveal(); if (m == 0x200) dock.Mouse(x, y); else dock.Edge(m, w, x, y); return IntPtr.Zero; } // tasto destro, centrale, rotella e doppio clic valgono anche sul bordo
         return base.On(m, w, l);
     }
 }

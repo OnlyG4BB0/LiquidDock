@@ -24,6 +24,8 @@ static class Cache {
 
     // Informazioni testuali: nome, eseguibile e identificativo di un pin o di un'app.
     public static string[] Info(string key) { try { string f = F("info|" + key, ".txt"); return File.Exists(f) ? File.ReadAllText(f, utf).Split('\n') : null; } catch { return null; } }
+    public static bool Partial(string key) { var v = Info(key); return v == null || v.Length < 4; } // le versioni fino alla 1.2 non salvavano se l'app puo' partire come amministratore
+    public static bool Admin(string key) { var v = Info(key); return v != null && v.Length > 3 && v[3] == "1"; }
     static void SaveInfo(string key, params string[] v) { Write(F("info|" + key, ".txt"), utf.GetBytes(string.Join("\n", v))); }
 
     public static List<AppEntry> Apps() { var r = new List<AppEntry>(); var v = Info("elenco app"); if (v != null) foreach (var l in v) { var p = l.Split('\t'); if (p.Length == 3) r.Add(new AppEntry { Id = p[0], Name = p[1], Extra = p[2] == "1" }); } return r; }
@@ -50,8 +52,8 @@ static class Cache {
     }
     static void Describe(string t) {
         const string A = @"shell:AppsFolder\"; if (t == "launcher" || t.StartsWith("cestino|")) return;
-        if (t.StartsWith(A, StringComparison.OrdinalIgnoreCase)) { var i = Icons.Item(t); string n = i == null ? "" : Icons.Name(i, 0) ?? ""; if (i != null) Marshal.ReleaseComObject(i); string exe2 = i == null ? "" : Shell.TargetOf(t); SaveInfo(t, n, exe2.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe2 : "", t.Substring(A.Length)); return; }
-        if (!File.Exists(t)) return; string exe = t, id = "", name; if (t.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) { Shell.Link(t, out exe, out id); name = Path.GetFileNameWithoutExtension(t); } else name = Shell.Describe(t); SaveInfo(t, name, exe, id);
+        if (t.StartsWith(A, StringComparison.OrdinalIgnoreCase)) { var i = Icons.Item(t); string n = i == null ? "" : Icons.Name(i, 0) ?? ""; if (i != null) Marshal.ReleaseComObject(i); string exe2 = i == null ? "" : Shell.TargetOf(t); SaveInfo(t, n, exe2.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe2 : "", t.Substring(A.Length), i != null && Shell.CanAdmin(t) ? "1" : "0"); return; }
+        if (!File.Exists(t)) return; string exe = t, id = "", name; if (t.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) { Shell.Link(t, out exe, out id); name = Path.GetFileNameWithoutExtension(t); } else name = Shell.Describe(t); SaveInfo(t, name, exe, id, Shell.CanAdmin(t) ? "1" : "0");
     }
     public static void All(int size, bool dark) { var a = Launcher.Enumerate(); SaveApps(a); foreach (var e in a) { string t = @"shell:AppsFolder\" + e.Id; if (!Stale(t, size, 0, dark)) continue; var m = Icons.App(t, size, 0, dark); if (m != null) Save(t, 0, dark, m); } Clean(); }
     static void Clean() { try { foreach (var f in Directory.GetFiles(Dir)) if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalDays > 45) File.Delete(f); } catch { } }

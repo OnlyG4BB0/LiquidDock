@@ -119,6 +119,9 @@ static unsafe class Icons {
     static uint[] Same(uint[] raw, int S, uint[] big, int B) { // l'immagine grande va bene solo se, rimpicciolita, e' quella che l'app sta mostrando
         if (big == null) return null; var d = Resample(big, B, B, 0, 0, B, B, S, S); double e = 0; for (int i = 0; i < raw.Length; i++) for (int k = 0; k < 32; k += 8) e += Math.Abs((int)(raw[i] >> k & 255) - (int)(d[i] >> k & 255)); return e / (raw.Length * 4.0) < 20 ? big : null;
     }
+    public static Img Badge(uint[] raw, int S) { // numerino sull'icona: nitido sia a riposo sia con l'icona ingrandita
+        int big = Math.Max(8, (int)Math.Round(global::App.Dip(Config.Icon * Math.Max(1.02, Config.Zoom)) * .46)), small = Math.Max(8, (int)Math.Round(global::App.Dip(Config.Icon) * .46)); var p = S >= big ? Resample(raw, S, S, 0, 0, S, S, big, big) : Smooth(raw, S, big); return new Img { S = big, P = p, SmallS = small, Small = Resample(p, big, big, 0, 0, big, big, small, small) };
+    }
     static double Cub(double x) { x = Math.Abs(x); return x < 1 ? 1.5 * x * x * x - 2.5 * x * x + 1 : x < 2 ? -.5 * x * x * x + 2.5 * x * x - 4 * x + 2 : 0; }
     static uint[] Smooth(uint[] s, int S, int t) { // ingrandimento bicubico a 4 volte, contorni ripuliti, poi riduzione alla misura finale
         int G = t * 4; var tmp = new double[G * S * 4]; var big = new uint[G * G]; double k = S / (double)G;

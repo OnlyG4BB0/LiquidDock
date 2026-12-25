@@ -18,6 +18,8 @@ sealed class TrayHost : Win {
         Create("Shell_TrayWnd", 0x8 | 0x80 | 0x8000000, 0x84000000, r.l, r.t, r.r - r.l, r.b - r.t); Front();
     }
     public void Announce() { Front(); mine = Environment.TickCount; N.SendNotifyMessageW((IntPtr)0xFFFF, created, IntPtr.Zero, IntPtr.Zero); } // le app rimandano le loro icone
+    // Un'app appena aperta puo' aver dato la sua icona alla barra vera, che in quel momento torna in cima per qualche centesimo: le si chiede di rimandarla.
+    public void Again(uint pid) { foreach (var i in Items) if (i.Pid == pid) return; N.EnumProc cb = (h, l) => { uint p; N.GetWindowThreadProcessId(h, out p); if (p == pid) N.PostMessageW(h, created, IntPtr.Zero, IntPtr.Zero); return true; }; N.EnumWindows(cb, IntPtr.Zero); GC.KeepAlive(cb); }
     IntPtr FindReal() {
         IntPtr h = IntPtr.Zero;
         while ((h = N.FindWindowExW(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero)
@@ -31,7 +33,7 @@ sealed class TrayHost : Win {
     public static void Secondary(int cmd) { IntPtr h = IntPtr.Zero; while ((h = N.FindWindowExW(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) if (N.IsWindowVisible(h) == (cmd == 0)) N.ShowWindowAsync(h, cmd); }
     public static void RestoreAll() {
         IntPtr h = IntPtr.Zero; bool explorer = false;
-        while ((h = N.FindWindowExW(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) if (string.Equals(System.IO.Path.GetFileName(Shell.ExeOf(h)), "explorer.exe", StringComparison.OrdinalIgnoreCase)) { explorer = true; N.ShowWindowAsync(h, 8); N.SetWindowPos(h, N.TOP, 0, 0, 0, 0, 0x4013); }
+        while ((h = N.FindWindowExW(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) if (string.Equals(System.IO.Path.GetFileName(Shell.ExeOf(h)), "explorer.exe", StringComparison.OrdinalIgnoreCase)) { explorer = true; Band.Restore(h); N.ShowWindowAsync(h, 8); N.SetWindowPos(h, N.TOP, 0, 0, 0, 0, 0x4013); }
         Secondary(8); if (!explorer || Config.OldAutoHide < 0) return;
         // rimette l'impostazione "nascondi automaticamente" com'era e la dimentica solo quando Explorer conferma
         var d = new APPBAR { cb = Marshal.SizeOf(typeof(APPBAR)), l = (IntPtr)(Config.OldAutoHide & 1) }; N.SHAppBarMessage(10, ref d); if (((int)N.SHAppBarMessage(4, ref d) & 1) == (Config.OldAutoHide & 1)) { Config.OldAutoHide = -1; Config.Save(); }
@@ -56,7 +58,7 @@ sealed class TrayHost : Win {
         uint id = U(p, 8), fl = U(p, 12); IntPtr h = (IntPtr)(int)U(p, 4); Guid g = Guid.Empty;
         if ((fl & 0x20) != 0 && max >= 952) {
             var b = new byte[16]; Marshal.Copy((IntPtr)(p.ToInt64() + 8 + 936), b, 0, 16); g = new Guid(b);
-            if (g.ToString().StartsWith("7820ae7")) return false; // volume, rete, batteria: li mostra gia' il Dock
+            string q = g.ToString().Substring(0, 8); if (q == "7820ae73" || q == "7820ae74" || q == "7820ae75" || q == "7820ae76") return false; // volume, rete, batteria e notifiche: li mostra gia' il Dock. Le altre, come la rimozione delle chiavette USB, servono
         }
         TrayItem it = null; foreach (var i in Items) if (g != Guid.Empty ? i.G == g : i.H == h && i.Id == id) { it = i; break; }
         if (op == 2) { if (it != null) { Items.Remove(it); Fire(); } return it != null; }

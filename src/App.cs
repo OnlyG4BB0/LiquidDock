@@ -53,7 +53,7 @@ abstract class GlassWindow : Win {
         Activates = activates; if (App.Offscreen) return;
         Create(cls, AppWindow ? 0xC0000u : 0x80000u | 0x8 | 0x80 | (activates ? 0u : 0x8000000u), AppWindow ? 0x800A0000u : 0x80000000u, 0, 0, 8, 8);
         if (Config.Capture && (!App.Test || Environment.GetEnvironmentVariable("LD_VIVO") == "1")) { if (!N.SetWindowDisplayAffinity(Hwnd, 0x11)) Bd.Frozen = true; } else Bd.Frozen = true;
-        Bd.Notify = Hwnd; Capturer.Add(Bd); App.All.Add(this);
+        N.SetPropW(Hwnd, App.CONSENT, (IntPtr)1); Bd.Notify = Hwnd; Capturer.Add(Bd); App.All.Add(this);
     }
     public void Place(int x, int y, int w, int h) { X = x; Y = y; if (Cv == null || W != w || H != h) { if (Cv != null) Cv.Dispose(); Cv = null; Cv = new Dib(w, h); } W = w; H = h; Dirty = true; }
     public virtual void Show() {
@@ -125,6 +125,7 @@ abstract class Flyout : GlassWindow {
 
 static class App {
     public const uint WM_BACKDROP = 0x8001, WM_WINKEY = 0x8002, WM_ICONS = 0x8003, WM_QUIT_APP = 0x8004, WM_DATA = 0x8005, WM_VOLKEY = 0x8007, WM_QUIET = 0x8008, WM_PAGE = 0x8009, WM_CONFIG = 0x800A, WM_DESK = 0x800B;
+    public const string CONSENT = "AllowConsentToStealFocus"; // lo stesso segno della barra di Windows: la richiesta di amministratore che parte da qui compare subito, non in secondo piano
     public static readonly List<GlassWindow> All = new List<GlassWindow>(); public static bool Dark = true, Test, Offscreen, Motion = true; public static double Scale = 1; public static RECT Screen;
     public static uint Ink { get { return Dark ? 0xFFFFFFu : 0x101216u; } }
     public static int Dip(double v) { return (int)Math.Round(v * Scale); }
@@ -141,10 +142,14 @@ static class App {
 
     // Mai agganciarsi alla coda di un'altra app: se quella e' bloccata si blocca anche il Dock. Un input nullo basta per avere il primo piano.
     public static void Focus(IntPtr h) {
-        if (N.SetForegroundWindow(h) && N.GetForegroundWindow() == h) return; N.SendInput(1, new INPUT64[1], Marshal.SizeOf(typeof(INPUT64))); N.SetForegroundWindow(h);
+        if (N.SetForegroundWindow(h) && N.GetForegroundWindow() == h) return; Nudge(); N.SetForegroundWindow(h);
     }
+    public static void Nudge() { N.SendInput(1, new INPUT64[1], Marshal.SizeOf(typeof(INPUT64))); }
     static readonly Dictionary<string, int> cnt = new Dictionary<string, int>(); static int cntT = Environment.TickCount;
     public static void Count(string k) { int v; cnt.TryGetValue(k, out v); cnt[k] = v + 1; if (Environment.TickCount - cntT > 2000) { cntT = Environment.TickCount; var b = new System.Text.StringBuilder("[prova] "); foreach (var p in cnt) b.Append(p.Key + "=" + p.Value + "  "); Log.Write(b); cnt.Clear(); } }
+    public static string Clip(IntPtr h) { // prima riga del testo copiato
+        if (!N.OpenClipboard(h)) return ""; try { IntPtr c = N.GetClipboardData(13); if (c == IntPtr.Zero) return ""; IntPtr p = N.GlobalLock(c); try { string s = Marshal.PtrToStringUni(p) ?? ""; int n = s.IndexOfAny(new[] { '\r', '\n' }); return n >= 0 ? s.Substring(0, n) : s; } finally { N.GlobalUnlock(c); } } finally { N.CloseClipboard(); }
+    }
     public static void Trim() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); N.SetProcessWorkingSetSize(N.GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1)); }
     public static void Sta(ThreadStart f) { var t = new Thread(() => { try { f(); } catch (Exception e) { Log.Write(e); } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
 

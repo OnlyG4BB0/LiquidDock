@@ -13,7 +13,7 @@ sealed class Launcher : Flyout {
     const string APPS = @"shell:AppsFolder\";
     List<AppEntry> apps = new List<AppEntry>(), view = new List<AppEntry>(), order = new List<AppEntry>(); List<Folder> folders = new List<Folder>(); Folder open1; volatile List<AppEntry> incoming;
     string query = "", edit; int cols, tcols, cellW, cellH, tileW, tileH, side, headH, footH, sel, hotPow = -1, armed = -1, hotSeg = -1, mx, my, downX, downY; double scroll, target, rootScroll; bool keyed, pending, pressed, hotBack, hotName;
-    AppEntry hotApp, downApp, dragApp; Folder hotTile, downTile, dragPage; int leaveAt; // trascinamento
+    AppEntry hotApp, downApp, dragApp; Folder hotTile, downTile, dragPage; int leaveAt, tries; // trascinamento; tentativi di mettersi davanti: con il menu Start aperto Windows lo vieta, quindi prima lo si chiude
     // Passaggi tra pagine: si fotografano la vecchia e la nuova e si muovono le due immagini.
     Dib la, lb; bool fresh; int tk, dir; Spring tr; double rx, ry, rw; // 1 apre una cartella, 2 torna indietro, 3 cambia vista
     readonly Dictionary<object, double[]> pos = new Dictionary<object, double[]>(); double flow, fdt; Spring ghost, fly; AppEntry flyApp; double fx0, fy0, fs0, fx1, fy1, fs1, fa1;
@@ -29,9 +29,10 @@ sealed class Launcher : Flyout {
         tcols = Math.Max(2, Math.Min(4, cols * cellW / App.Dip(180))); tileW = cols * cellW / tcols; tileH = App.Dip(206);
     }
     public void OpenAt(int bar, int from = 0) {
-        Size(); Folders.Load(); apps = Cache.Apps(); Filter(); flow = 0; if (!App.Offscreen) First(); int bottom = App.Screen.b - bar; Open((App.Screen.l + App.Screen.r) / 2, bottom, cols * cellW + 2 * side, Math.Min(App.Dip(636), bottom - App.Screen.t - App.Dip(16)), App.Dip(34)); if (from > 0) PivX = from - X; if (!App.Offscreen) Load();
+        Size(); Folders.Load(); apps = Cache.Apps(); Filter(); flow = 0; if (!App.Offscreen) First(); int bottom = App.Screen.b - bar; if (!App.Offscreen && Start_) WinKey.Esc(); Open((App.Screen.l + App.Screen.r) / 2, bottom, cols * cellW + 2 * side, Math.Min(App.Dip(636), bottom - App.Screen.t - App.Dip(16)), App.Dip(34)); if (from > 0) PivX = from - X; if (App.Offscreen) return; N.SetTimer(Hwnd, (IntPtr)4, 15, IntPtr.Zero); Load();
     }
     protected override void Closed() { N.PostQuitMessage(0); }
+    static bool Start_ { get { return N.Cls(N.GetForegroundWindow()) == "Windows.UI.Core.CoreWindow"; } } // davanti c'e' il menu Start
 
     // --- Elenco e icone ----------------------------------------------------------
     void Load() { // prima le icone gia' pronte, poi si ricontrolla l'elenco delle app e si completa cio' che manca
@@ -63,11 +64,18 @@ sealed class Launcher : Flyout {
     void Filter(bool keep = false) { // keep: stessi contenuti aggiornati, non si perde la posizione
         string q = query.Trim(); var r = new List<AppEntry>(); var c = CultureInfo.CurrentCulture.CompareInfo; const CompareOptions op = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace; folders = Folders.Build(apps);
         if (open1 != null) open1 = folders.Find(f => f.Id == open1.Id);
-        if (q.Length > 0) { var tail = new List<AppEntry>(); foreach (var a in apps) { int p = c.IndexOf(a.Name, q, op); if (p < 0) continue; if (!a.Extra && (p == 0 || a.Name[p - 1] == ' ')) { if (p == 0) r.Insert(Lead(r, q, c, op), a); else r.Add(a); } else tail.Add(a); } r.AddRange(tail); }
+        if (q.Length > 0) { // prima chi comincia cosi', poi chi ha una parola che comincia cosi'; a parita' le app piu' usate. Vale anche il nome del programma: cmd, regedit, notepad
+            var tail = new List<AppEntry>(); var top = new List<AppEntry>(); var last = new List<AppEntry>(); foreach (var a in apps) {
+                int p = c.IndexOf(a.Name, q, op); string id = Short(a.Id); if (!a.Extra && string.Equals(id, q, StringComparison.OrdinalIgnoreCase)) { top.Add(a); continue; }
+                if (p < 0) { if (q.Length >= 3 && !a.Extra && id.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) last.Add(a); continue; } if (a.Extra || p > 0 && a.Name[p - 1] != ' ') { tail.Add(a); continue; }
+                int lead = Lead(r, q, c, op), lo = p == 0 ? 0 : lead, hi = p == 0 ? lead : r.Count, u = Folders.Uses(a); while (lo < hi && Folders.Uses(r[lo]) >= u) lo++; r.Insert(lo, a);
+            } r.AddRange(tail); r.InsertRange(0, top); if (r.Count == 0) r = last; }
         else if (open1 != null) r.AddRange(open1.Apps); else if (Folders.Flat) foreach (var a in apps) if (!a.Extra) r.Add(a);
         lock (this) { view = r; var o = new List<AppEntry>(r); if (r.Count == 0) foreach (var f in folders) for (int i = 0; i < f.Apps.Count && i < 7; i++) o.Add(f.Apps[i]); o.AddRange(apps); order = o; }
         hotApp = null; hotTile = null; if (!keep) { sel = 0; target = scroll = 0; keyed = false; } flow = App.Motion && !App.Offscreen ? .45 : 0; fresh = true; Dirty = true;
     }
+    static string Short(string id) { int o = id.IndexOf(".exe.", StringComparison.OrdinalIgnoreCase); if (o > 0) id = id.Substring(0, o); int i = id.LastIndexOf('\\'); // Office: Microsoft.Office.WINWORD.EXE.15
+        if (i >= 0) { id = id.Substring(i + 1); int d = id.LastIndexOf('.'); return d > 0 ? id.Substring(0, d) : id; } i = id.IndexOf('_'); if (i > 0) id = id.Substring(0, i); i = id.LastIndexOf('.'); return i >= 0 ? id.Substring(i + 1) : id; }
     static int Lead(List<AppEntry> r, string q, CompareInfo c, CompareOptions op) { int i = 0; while (i < r.Count && c.IsPrefix(r[i].Name, q, op)) i++; return i; }
     void Go(Folder f) {
         string back = null; if (f != null && Tiles) { rootScroll = scroll; Begin(1); Rect(folders.IndexOf(f)); } else if (f == null && open1 != null && !Search) { back = open1.Id; Begin(2); }
@@ -165,20 +173,23 @@ sealed class Launcher : Flyout {
     }
     int PopHit(int x, int yy) { if (x < popX || x >= popX + popW) return -1; int y = popY + App.Dip(6); for (int i = 0; i < pop.Count; i++) { int h = pop[i].Sep ? App.Dip(9) : PopRow; if (yy >= y && yy < y + h) return pop[i].Sep ? -1 : i; y += h; } return -1; }
     void AppMenu(AppEntry a) {
-        var here = folders.Find(f => f.Apps.Contains(a)); var l = new List<Entry> { new Entry("Apri", "\uE8A7", () => Launch(a)), new Entry("Mantieni nel Dock", "\uE718", () => { Pin(a.Id); Close(); }), new Entry { Sep = true } };
+        var here = folders.Find(f => f.Apps.Contains(a)); var l = new List<Entry> { new Entry("Apri", "\uE8A7", () => Launch(a)) }; string exe; if (Shell.CanAdmin(APPS + a.Id, out exe)) l.Add(new Entry("Esegui come amministratore", "\uE7EF", () => Launch(a, true)));
+        if (exe.Length > 3 && exe[1] == ':') l.Add(new Entry("Apri percorso file", "\uE838", () => { Close(); Shell.Reveal(exe); })); l.Add(new Entry("Mantieni nel Dock", "\uE718", () => { Pin(a.Id); Close(); })); l.Add(new Entry { Sep = true });
         l.Add(new Entry("Sposta in una cartella\u2026", "\uE8DE", () => { var m = new List<Entry> { new Entry("Nuova cartella", "\uE8F4", () => Create(a)), new Entry { Sep = true } }; foreach (var f in folders) if (f != here) { var to = f; m.Add(new Entry(f.Name, "\uE8B7", () => { Folders.Move(a, to.Id); Filter(true); })); } Menu(m); }));
         if (here != null && open1 == null) l.Add(new Entry("Mostra in \u201c" + here.Name + "\u201d", "\uE838", () => { query = ""; Go(here); })); Menu(l);
     }
     void TileMenu(Folder f) { var l = new List<Entry> { new Entry("Apri", "\uE838", () => Go(f)), new Entry("Rinomina", "\uE8AC", () => { Go(f); edit = f.Name; }) }; if (f.Mine) l.Add(new Entry("Sciogli la cartella", "\uE8F6", () => { Folders.Dissolve(f); open1 = null; Filter(); })); Menu(l); }
     void Create(params AppEntry[] a) { string id = Folders.New(a); Folders.Flat = false; query = ""; Filter(true); Go(folders.Find(f => f.Id == id)); edit = ""; Dirty = true; }
+    public override void Close() { if (edit != null && open1 != null && Visible && !Closing) { Folders.Rename(open1.Id, edit); edit = null; } base.Close(); } // il nome scritto non va perso se si clicca fuori
     void Commit() { if (edit == null) return; if (open1 != null) Folders.Rename(open1.Id, edit); edit = null; Filter(true); }
 
     // --- Azioni ------------------------------------------------------------------
-    void Launch(AppEntry a) { if (a == null) { string q = query.Trim(); if (q.Length == 0) return; Close(); Shell.Run("search-ms:query=" + Uri.EscapeDataString(q)); return; } Folders.Used(a); Close(); Shell.Run(APPS + a.Id); }
-    void Enter() { if (Tiles) { if (keyed && sel < folders.Count) Go(folders[sel]); return; } if (keyed || Search) Launch(sel < view.Count ? view[sel] : null); }
+    void Launch(AppEntry a, bool admin = false) { if (a == null) { string q = query.Trim(); if (q.Length == 0) return; Close(); Shell.Run("search-ms:query=" + Uri.EscapeDataString(q)); return; } Folders.Used(a); admin = admin && Shell.CanAdmin(APPS + a.Id); Close(); if (admin) Shell.Admin(APPS + a.Id); else Shell.Run(APPS + a.Id); }
+    static bool AsAdmin { get { return N.GetKeyState(16) < 0 && N.GetKeyState(17) < 0; } } // Ctrl+Maiusc con Invio o clic, come nel menu Start
+    void Enter() { if (Tiles) { if (keyed && sel < folders.Count) Go(folders[sel]); return; } if (keyed || Search) Launch(sel < view.Count ? view[sel] : null, AsAdmin); }
     void Power(int i) {
         if (i >= 2 && armed != i) { armed = i; Dirty = true; return; } armed = -1; Close();
-        if (i == 0) N.LockWorkStation(); else if (i == 1) N.SetSuspendState(false, false, false); else Shell.Tool("shutdown.exe", i == 2 ? "/r /t 0" : "/s /t 0");
+        if (i == 0) N.LockWorkStation(); else if (i == 1) N.SetSuspendState(false, false, false); else Shell.Tool("shutdown.exe", i == 2 ? "/r /t 0" : "/s /hybrid /t 0");
     }
     void See() { double y = sel / C * CH; if (y < target) target = y; else if (y + CH > target + VH) target = y + CH - VH; Dirty = true; }
     void Track(int x, int y) {
@@ -199,10 +210,11 @@ sealed class Launcher : Flyout {
         switch (m) {
             case App.WM_DATA: if (dragApp != null || pop != null || edit != null) { N.SetTimer(Hwnd, (IntPtr)3, 300, IntPtr.Zero); return IntPtr.Zero; } Merge(); return IntPtr.Zero;
             case App.WM_ICONS: Dirty = fresh = true; return IntPtr.Zero;
-            case 0x113: N.KillTimer(Hwnd, w); if (w == (IntPtr)2 && dragApp != null && open1 != null) { leaveAt = 0; Folders.Flat = false; Go(null); } else if (w == (IntPtr)3) N.PostMessageW(Hwnd, App.WM_DATA, IntPtr.Zero, IntPtr.Zero); return IntPtr.Zero;
+            case 0x8016: return w == IntPtr.Zero ? (IntPtr)query.Length : (IntPtr)view.Count; // diagnostica
+            case 0x113: N.KillTimer(Hwnd, w); if (w == (IntPtr)4) { if (N.GetForegroundWindow() != Hwnd && !Closing && tries++ < 45) { if (!Start_) App.Focus(Hwnd); else if (tries % 6 == 0) WinKey.Esc(); N.SetTimer(Hwnd, w, 15, IntPtr.Zero); } return IntPtr.Zero; } if (w == (IntPtr)2 && dragApp != null && open1 != null) { leaveAt = 0; Folders.Flat = false; Go(null); } else if (w == (IntPtr)3) N.PostMessageW(Hwnd, App.WM_DATA, IntPtr.Zero, IntPtr.Zero); return IntPtr.Zero;
             case 0x102: {
-                char c = (char)(int)w; if (pop != null) { pop = null; Dirty = true; } if (edit != null) { if (c == 8) { if (edit.Length > 0) edit = edit.Substring(0, edit.Length - 1); } else if (c >= 32 && c != 127 && edit.Length < 40) edit += c; Dirty = true; return IntPtr.Zero; }
-                if (c == 8) { if (query.Length > 0) { query = query.Substring(0, query.Length - 1); Filter(); } } else if (c >= 32 && c != 127 && query.Length < 80) { query += c; pending = false; Filter(); } return IntPtr.Zero; }
+                char c = (char)(int)w; if (pop != null) { pop = null; Dirty = true; } if (edit != null) { if (c == 8) { if (edit.Length > 0) edit = edit.Substring(0, edit.Length - 1); } else if (c == 22) edit = Paste(edit, 40); else if (c == 127) edit = Cut(edit); else if (c >= 32 && c != 127 && edit.Length < 40) edit += c; Dirty = true; return IntPtr.Zero; }
+                if (c == 8) { if (query.Length > 0) { query = query.Substring(0, query.Length - 1); Filter(); } } else if (c == 22) { query = Paste(query, 80); pending = false; Filter(); } else if (c == 127) { query = Cut(query); Filter(); } else if (c >= 32 && c != 127 && query.Length < 80) { query += c; pending = false; Filter(); } return IntPtr.Zero; }
             case 0x100: {
                 int k = (int)w, d = k == 39 ? 1 : k == 37 ? -1 : k == 40 ? C : k == 38 ? -C : 0; if (pop != null && k == 27) { pop = null; Dirty = true; return IntPtr.Zero; } if (edit != null) { if (k == 13) Commit(); else if (k == 27) { edit = null; Dirty = true; } return IntPtr.Zero; }
                 if (d != 0) { if (Count > 0) { sel = keyed || Search ? Math.Max(0, Math.Min(Count - 1, sel + d)) : 0; keyed = true; See(); } return IntPtr.Zero; }
@@ -212,17 +224,18 @@ sealed class Launcher : Flyout {
             case 0x201: if (pop != null) { int h = PopHit(x, y); if (h < 0) { pop = null; Dirty = true; } return IntPtr.Zero; } if (Outside(m, l)) break; Track(x, y); if (edit != null && !hotName) Commit(); pressed = true; downApp = hotApp; downTile = hotTile; downX = x; downY = y; Dirty = true; return IntPtr.Zero;
             case 0x202: {
                 if (pop != null) { int h = PopHit(x, y); if (h >= 0) { var act = pop[h].Do; pop = null; Dirty = true; if (act != null) act(); } return IntPtr.Zero; } if (!pressed) return IntPtr.Zero; Track(x, y); pressed = false; Dirty = true; if (dragApp != null) { DropIt(); return IntPtr.Zero; }
-                if (hotPow >= 0) Power(hotPow); else if (hotSeg >= 0) View(hotSeg == 1); else if (hotBack) Go(null); else if (hotName && open1 != null) { edit = open1.Name; } else if (hotApp != null && hotApp == downApp) Launch(hotApp); else if (hotTile != null && hotTile == downTile && hotApp == null && downApp == null) Go(hotTile); return IntPtr.Zero; }
+                if (hotPow >= 0) Power(hotPow); else if (hotSeg >= 0) View(hotSeg == 1); else if (hotBack) Go(null); else if (hotName && open1 != null) { edit = open1.Name; } else if (hotApp != null && hotApp == downApp) Launch(hotApp, AsAdmin); else if (hotTile != null && downTile != null && hotTile.Id == downTile.Id && hotApp == null && downApp == null) Go(hotTile); return IntPtr.Zero; }
             case 0x204: return IntPtr.Zero;
             case 0x205: if (dragApp != null) return IntPtr.Zero; pop = null; Track(x, y); if (hotApp != null) AppMenu(hotApp); else if (hotTile != null) TileMenu(hotTile); Dirty = true; return IntPtr.Zero;
         }
         return base.On(m, w, l);
     }
+    string Paste(string s, int max) { foreach (char z in App.Clip(Hwnd)) if (z >= 32 && z != 127 && s.Length < max) s += z; return s; } static string Cut(string s) { return s.Substring(0, s.TrimEnd().LastIndexOf(' ') + 1); } // Ctrl+V e Ctrl+Backspace
     static void Pin(string id) { IntPtr d = N.FindWindowW("LiquidDock", null), r, p = Marshal.StringToHGlobalUni(id), c = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(COPYDATA))); Marshal.StructureToPtr(new COPYDATA { id = (IntPtr)0x4C44, cb = id.Length * 2, p = p }, c, false); N.SendMessageTimeoutW(d, 0x4A, IntPtr.Zero, c, 2, 1000, out r); Marshal.FreeHGlobal(c); Marshal.FreeHGlobal(p); }
     // Anteprima fuori schermo: pagina = cartelle, aperta, tutte, menu
     public void Demo(int bar, string page) {
         OpenAt(bar); if (apps.Count == 0) apps = Enumerate(); Folders.Flat = page == "tutte"; Filter(); if (page == "aperta" || page == "menu") Go(folders.Count > 1 ? folders[page == "menu" ? 0 : 6 % folders.Count] : null); int n = 0; foreach (var a in order) { if (n++ > (page == "cartelle" ? 90 : 45)) break; if (a.Icon == null) a.Icon = Mini(Icons.App(APPS + a.Id, App.Dip(56), 0, App.Dark)); }
-        if (page == "cartelle") hotTile = folders[1]; if (page == "menu" && view.Count > 2) { mx = PX + side + App.Dip(170); my = VT + App.Dip(60); AppMenu(view[1]); popHot = 3; } if (App.Test) foreach (var f in folders) { Console.WriteLine("[" + f.Name + "] " + f.Apps.Count + ": " + string.Join(", ", f.Apps.ConvertAll(z => z.Name).ToArray())); }
+        if (page == "cartelle") hotTile = folders[1]; if (page == "menu" && view.Count > 2) { mx = PX + side + App.Dip(170); my = VT + App.Dip(60); AppMenu(view[1]); popHot = 1; } if (App.Test) foreach (var f in folders) { Console.WriteLine("[" + f.Name + "] " + f.Apps.Count + ": " + string.Join(", ", f.Apps.ConvertAll(z => z.Name).ToArray())); }
     }
 }
 
@@ -232,28 +245,44 @@ static class WinKey {
     public static void Ack() { waiting = false; }
     public static void Rearm() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, IntPtr.Zero, IntPtr.Zero); } // Windows puo' togliere l'aggancio senza avvisare: si rinnova
     public static void Start(IntPtr notify) {
-        target = notify; var t = new Thread(() => { tid = N.GetCurrentThreadId(); hook = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (hook == IntPtr.Zero) { Log.Write("tasto Windows non intercettabile: " + Marshal.GetLastWin32Error()); return; } MSG m; while (N.GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) if (m.m == App.WM_WINKEY) { IntPtr n = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (n != IntPtr.Zero) { N.UnhookWindowsHookEx(hook); hook = n; } } N.UnhookWindowsHookEx(hook); }, 128 * 1024) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; t.Start();
+        target = notify; var t = new Thread(() => { tid = N.GetCurrentThreadId(); hook = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (hook == IntPtr.Zero) { Log.Write("tasto Windows non intercettabile: " + Marshal.GetLastWin32Error()); return; } MSG m; while (N.GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) if (m.m == 0x113) { N.KillTimer(IntPtr.Zero, m.w); Replay(); } else if (m.m == App.WM_WINKEY) { if (m.w == (IntPtr)2) { until = 0; kept.Clear(); continue; } if (m.w == (IntPtr)3) { kept.Clear(); until = (uint)Environment.TickCount + 2500 | 1; continue; } if (m.w != IntPtr.Zero) { Replay(); continue; } IntPtr n = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (n != IntPtr.Zero) { N.UnhookWindowsHookEx(hook); hook = n; } } N.UnhookWindowsHookEx(hook); }, 128 * 1024) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; t.Start();
     }
     public static void Stop() { if (tid != 0) N.PostThreadMessageW(tid, 0x12, IntPtr.Zero, IntPtr.Zero); }
     static IntPtr Hook(int c, IntPtr w, IntPtr l) {
         if (c >= 0) {
             var k = (KBHOOK)Marshal.PtrToStructure(l, typeof(KBHOOK)); bool up = (k.flags & 128) != 0;
             if (k.extra != mark) {
+                if (up && eaten.Remove(k.vk)) return (IntPtr)1; if (until != 0) { if ((int)(k.time - until) > 0) { until = 0; kept.Clear(); } else if (!up && Plain(k.vk) && !Down((int)k.vk)) { if (kept.Count < 60) kept.Add(k.vk | (k.scan & 0xFFFF) << 8 | (k.flags & 1) << 24 | (Down(0x10) ? 1u << 25 : 0) | (Down(0x11) ? 1u << 26 : 0) | (Down(0x12) ? 1u << 27 : 0)); eaten.Add(k.vk); return (IntPtr)1; } } if (!up) eaten.Remove(k.vk); // il rilascio di un tasto tenuto da parte non deve arrivare a nessuno, quello degli altri si'
                 if (On && (k.vk == 0x5B || k.vk == 0x5C)) {
-                    if (!up) { if (!held || !Down((int)k.vk) || k.time - lastWin > 1200) { held = true; combo = Down(0x10) || Down(0x11) || Down(0x12); } lastWin = k.time; } // il rilascio puo' andare perso (blocco schermo, UAC)
+                    if (!up) { if (!held || !Down((int)k.vk) || k.time - lastWin > 1200) { held = true; digit = 0; combo = Down(0x10) || Down(0x11) || Down(0x12); } lastWin = k.time; } // il rilascio puo' andare perso (blocco schermo, UAC)
                     else {
                         bool solo = held && !combo; held = false;
                         bool stuck = waiting && k.time - asked > 700 || !N.IsWindow(target) || N.IsHungAppWindow(target); // se il Dock non risponde, il tasto torna a Windows
+                        if (stuck) { until = 0; kept.Clear(); }
                         if (solo && !stuck) { // un tasto "vuoto" prima del rilascio impedisce a Windows di aprire il suo menu Start
-                            var i = new INPUT64[3]; i[0] = Key(0xE8, 0); i[1] = Key(0xE8, 2); i[2] = Key((ushort)k.vk, 3); if (N.SendInput(3, i, Marshal.SizeOf(typeof(INPUT64))) == 3) { if (!waiting) { waiting = true; asked = k.time; } N.PostMessageW(target, App.WM_WINKEY, IntPtr.Zero, IntPtr.Zero); return (IntPtr)1; }
+                            var i = new INPUT64[3]; i[0] = Key(0xE8, 0); i[1] = Key(0xE8, 2); i[2] = Key((ushort)k.vk, 3); if (N.SendInput(3, i, Marshal.SizeOf(typeof(INPUT64))) == 3) { if (!waiting) { waiting = true; asked = k.time; } if (until == 0 && !Dock.Open("LiquidDockLauncher")) { kept.Clear(); until = k.time + 2500 | 1; } N.PostMessageW(target, App.WM_WINKEY, IntPtr.Zero, IntPtr.Zero); return (IntPtr)1; }
                         }
                     }
-                } else if (k.vk >= 0xAD && k.vk <= 0xAF && N.IsWindow(target) && !N.IsHungAppWindow(target)) { if (!up) N.PostMessageW(target, App.WM_VOLKEY, (IntPtr)(int)k.vk, IntPtr.Zero); if (held) combo = true; return (IntPtr)1; } // volume: lo gestisce il Dock e il riquadro di Windows non appare
+                } else if (On && held && k.vk >= 0x30 && k.vk <= 0x39 && (Down(0x5B) || Down(0x5C)) && !Down(0x12) && N.IsWindow(target) && !N.IsHungAppWindow(target)) { // Windows+numero: vale l'ordine di questa barra
+                    if (!up && digit != k.vk) { if (!combo) Mute(); combo = true; digit = k.vk; N.PostMessageW(target, App.WM_WINKEY, (IntPtr)(k.vk == 0x30 ? 10 : (int)k.vk - 0x30), (IntPtr)((Down(0x10) ? 1 : 0) | (Down(0x11) ? 2 : 0))); } else if (up && digit == k.vk) digit = 0; else if (up) return N.CallNextHookEx(hook, c, w, l); return (IntPtr)1;
+                } else if (k.vk >= 0xAD && k.vk <= 0xAF && N.IsWindow(target) && !N.IsHungAppWindow(target)) { if (!up) N.PostMessageW(target, App.WM_VOLKEY, (IntPtr)(int)k.vk, IntPtr.Zero); if (held) { if (!combo) Mute(); combo = true; } return (IntPtr)1; } // volume: lo gestisce il Dock e il riquadro di Windows non appare
                 else if (!up && held) combo = true;
             }
         }
         return N.CallNextHookEx(hook, c, w, l);
     }
+    // Il pannello ci mette qualche decimo ad aprirsi: i tasti premuti intanto si mettono da parte e glieli si rimanda appena e' davanti, altrimenti finirebbero nell'app di prima.
+    static readonly List<uint> kept = new List<uint>(); static readonly HashSet<uint> eaten = new HashSet<uint>(); static uint until;
+    public static void Flush() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, (IntPtr)1, IntPtr.Zero); }
+    public static void Keep() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, (IntPtr)3, IntPtr.Zero); }
+    public static void Cancel() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, (IntPtr)2, IntPtr.Zero); } // il pannello non si apre: i tasti tornano a passare
+    static bool Plain(uint v) { return !(v >= 0x10 && v <= 0x14 || v == 0x5B || v == 0x5C || v == 0x90 || v == 0x91 || v >= 0xA0 && v <= 0xB7) && !Down(0x5B) && !Down(0x5C) && (Down(0x11) ? v != 0x1B : !Down(0x12)); } // Alt+Tab, Alt+F4 e Ctrl+Esc restano di Windows
+    static void Replay() {
+        if (until == 0) return; if (N.Cls(N.GetForegroundWindow()) != "LiquidDockLauncher") { if ((int)((uint)Environment.TickCount - until) < 0) N.SetTimer(IntPtr.Zero, IntPtr.Zero, 10, IntPtr.Zero); else { until = 0; kept.Clear(); } return; } // l'avviso arriva un attimo prima che il pannello sia davvero davanti
+        until = 0; var l = new List<INPUT64>(); foreach (uint q in kept) { uint e = q >> 24 & 1; var d = Key((ushort)(q & 255), e); d.scan = (ushort)(q >> 8 & 0xFFFF); if (d.vk == 0xE7) { d.vk = 0; d.flags = e = 4; } var r = d; r.flags = e | 2; for (int i = 0; i < 3; i++) if ((q >> 25 + i & 1) != 0) l.Add(Key((ushort)(0x10 + i), 0)); l.Add(d); l.Add(r); for (int i = 2; i >= 0; i--) if ((q >> 25 + i & 1) != 0) l.Add(Key((ushort)(0x10 + i), 2)); } kept.Clear(); if (l.Count > 0) N.SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT64)));
+    }
+    public static void Esc() { N.SendInput(2, new[] { Key(0x1B, 0), Key(0x1B, 2) }, Marshal.SizeOf(typeof(INPUT64))); }
+    static uint digit; static void Mute() { N.SendInput(2, new[] { Key(0xE8, 0), Key(0xE8, 2) }, Marshal.SizeOf(typeof(INPUT64))); } // un tasto "vuoto": Windows vede una combinazione e al rilascio non apre Start
     static bool Down(int k) { return N.GetAsyncKeyState(k) < 0; }
     static INPUT64 Key(ushort vk, uint f) { return new INPUT64 { type = 1, vk = vk, flags = f, extra = mark }; }
 }

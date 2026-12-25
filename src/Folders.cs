@@ -50,5 +50,6 @@ static class Folders {
     public static string New(params AppEntry[] apps) { int n = 1; while (names.ContainsKey("mia:" + n)) n++; string id = "mia:" + n; names[id] = "Nuova cartella"; foreach (var a in apps) place[a.Id] = id; Save(); return id; }
     public static void Rename(string id, string name) { name = name.Replace('\t', ' ').Trim(); if (name.Length == 0) return; names[id] = name; Save(); }
     public static void Dissolve(Folder f) { names.Remove(f.Id); foreach (var a in f.Apps) place.Remove(a.Id); Save(); } // le app tornano nelle cartelle automatiche
+    public static int Uses(AppEntry a) { int n; uses.TryGetValue(a.Id, out n); return n; }
     public static void Used(AppEntry a) { int n; uses.TryGetValue(a.Id, out n); uses[a.Id] = Math.Min(100000, n + 1); Save(); }
 }

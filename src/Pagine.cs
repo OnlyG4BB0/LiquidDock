@@ -18,7 +18,7 @@ sealed partial class Centro {
     // --- Passaggio da una pagina all'altra ---------------------------------------------------
     public void Go(string p) {
         if (p == page) return; if (Cv != null && Visible && App.Motion && !App.Offscreen) { dir = p == "" ? -1 : 1; Need(ref la); Into(la); laGap = Gap; trans = true; tr = new Spring { To = 1 }; }
-        page = p; scroll = target = 0; sel = netMsg = blueMsg = retry = null; pass = ""; eye = false; month = 0; pageWant = 0; hot = -1; Dirty = true; if (p == "batteria") mode = Energy.Get(); Job(Refresh);
+        page = p; scroll = target = 0; sel = netMsg = blueMsg = retry = null; pass = ""; eye = false; month = wheel = 0; pageWant = 0; hot = -1; Dirty = true; if (p == "batteria") mode = Energy.Get(); Job(Refresh);
     }
     void Need(ref Dib d) { if (d != null && d.W == W && d.H == H) return; if (d != null) d.Dispose(); d = null; d = new Dib(W, H); }
     void Into(Dib d) { var keep = Cv; d.Clear(); Cv = d; try { Body(); } finally { d.T = 0; d.B = d.H; Cv = keep; } N.GdiFlush(); }
@@ -107,7 +107,7 @@ sealed partial class Centro {
     }
     void AudioPage(double x, double w) {
         double y = Head("Audio", x, w, -1, null), sh = App.Dip(38); Slider(11, x, y, w, sh, Status.Mute || Status.Vol <= 0 ? "\uE74F" : "\uE767", Status.Mute ? 0 : Status.Vol); y += sh + App.Dip(16); Tx("Uscita", 12, 600, x + App.Dip(4), y, .7); y += App.Dip(14); int id = 3000; var sp = speakers;
-        if (sp != null) foreach (var s in sp) { var one = s; y = Line(id++, x, y, w, s.Form == 3 || s.Form == 5 ? "\uE7F6" : s.Form == 9 ? "\uE7F4" : "\uE7F5", null, s.Name, s.Detail, s.On, s.On ? "\uE73E" : null, () => { foreach (var z in speakers) z.On = z == one; Job(() => { Sound.Use(one.Id); Thread.Sleep(250); Status.Poll(); }); }); } else y = Note_("Cerco le uscite\u2026", x + App.Dip(4), y, w);
+        if (sp != null) foreach (var s in sp) { var one = s; y = Line(id++, x, y, w, s.Form == 3 || s.Form == 5 ? "\uE7F6" : s.Form == 9 ? "\uE7F4" : "\uE7F5", null, s.Name, s.Detail, s.On, s.On ? "\uE73E" : null, () => { foreach (var z in speakers) z.On = z == one; Job(() => { Sound.Use(one.Id); Thread.Sleep(250); Status.Renew(); }); }); } else y = Note_("Cerco le uscite\u2026", x + App.Dip(4), y, w);
         var v = voices; if (v != null && v.Count > 0) { y += App.Dip(10); Tx("App che usano l'audio", 12, 600, x + App.Dip(4), y, .7); y += App.Dip(14); id = 3500; foreach (var a in v) { double h = App.Dip(50); Badge(x + App.Dip(6), y + h / 2, "\uE767", a.Icon, false, 20000 + id); Tx(a.Name, 12, 600, x + App.Dip(50), y + App.Dip(12), .9, (int)(w - App.Dip(60))); double tw = w - App.Dip(54), th = App.Dip(18), vv = An.Get(500 + id, a.Mute ? 0 : a.Vol, drag == id ? 60 : 22); Draw.Round(Cv, x + App.Dip(50), y + App.Dip(24), tw, th, th / 2, App.Ink, .13); Draw.Round(Cv, x + App.Dip(50), y + App.Dip(24), Math.Max(th, tw * vv), th, th / 2, 0xFFFFFF, App.Dark ? .9 : 1); Clip(id++, x + App.Dip(50), y + App.Dip(20), tw, App.Dip(26), null); y += h + App.Dip(4); } }
         End(Foot("Impostazioni audio", "ms-settings:sound", x, y));
     }
@@ -129,9 +129,8 @@ sealed partial class Centro {
     bool Typing { get { if (page != "wifi" || sel == null || netBusy != null || nets == null) return false; var n = nets.Find(z => z.Ssid == sel); return n != null && !n.On && n.NeedsKey && (!n.Known || retry == n.Ssid); } }
     bool Keys(uint m, int k) { // true = tasto usato
         if (m == 0x100 && k == 27 && page != "") { if (sel != null) { sel = null; pass = ""; Dirty = true; return true; } if (page != start) { Go(""); return true; } return false; }
-        if (m != 0x102 || !Typing) return false; Dirty = true; if (k == 13) { if (Wlan.KeyOk(pass)) Join(nets.Find(z => z.Ssid == sel), pass); } else if (k == 8) { if (pass.Length > 0) pass = pass.Substring(0, pass.Length - 1); } else if (k == 22) { string s = Clip_(); foreach (char c in s) if (c >= 32 && pass.Length < 64) pass += c; } else if (k >= 32 && k != 127 && pass.Length < 64) pass += (char)k; return true;
+        if (m != 0x102 || !Typing) return false; Dirty = true; if (k == 13) { if (Wlan.KeyOk(pass)) Join(nets.Find(z => z.Ssid == sel), pass); } else if (k == 8) { if (pass.Length > 0) pass = pass.Substring(0, pass.Length - 1); } else if (k == 22) { string s = App.Clip(Hwnd); foreach (char c in s) if (c >= 32 && pass.Length < 64) pass += c; } else if (k >= 32 && k != 127 && pass.Length < 64) pass += (char)k; return true;
     }
-    string Clip_() { if (!N.OpenClipboard(Hwnd)) return ""; try { IntPtr h = N.GetClipboardData(13); if (h == IntPtr.Zero) return ""; IntPtr p = N.GlobalLock(h); try { string s = Marshal.PtrToStringUni(p) ?? ""; int n = s.IndexOfAny(new[] { '\r', '\n' }); return n >= 0 ? s.Substring(0, n) : s; } finally { N.GlobalUnlock(h); } } finally { N.CloseClipboard(); } }
 
     public void DemoPage(string p) {
         page = p; Status.HasBattery = true; mode = 1; nets = new List<Net> { new Net { Ssid = "Casa", Quality = 90, On = true, Known = true, Secure = true, Auth = 7 }, new Net { Ssid = "Casa-5G", Quality = 80, Secure = true, Auth = 9 }, new Net { Ssid = "Vicino di sopra", Quality = 55, Secure = true, Auth = 7 }, new Net { Ssid = "Bar Centrale Ospiti", Quality = 40 }, new Net { Ssid = "Ufficio", Quality = 20, Secure = true, Auth = 6 } }; sel = "Casa-5G"; pass = "prova1234";

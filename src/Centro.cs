@@ -77,13 +77,15 @@ sealed partial class Centro : Flyout {
         double tx = x + c + App.Dip(17); int mw = (int)(w - c - App.Dip(more ? 46 : 26)); if (more) Mid("\uE76C", 11, x + w - App.Dip(20), y + h / 2, hot == 40 + id ? 1 : .55); if (sub == null) Tx(t, 13, 600, tx, y + h / 2, 1, mw); else { Tx(t, 13, 600, tx, y + h / 2 - App.Dip(8), 1, mw); Tx(sub, 11.5, 400, tx, y + h / 2 + App.Dip(9), .7, mw); } Zone(id, x, y, w, h, a); if (more) Zone(40 + id, x + w - App.Dip(38), y, App.Dip(38), h, () => Go(PageOf(id)));
     }
     void Slider(int id, double x, double y, double w, double h, string g, float v) { Draw.Round(Cv, x, y, w, h, h / 2, App.Ink, .13); double sv = An.Get(500 + id, Math.Max(0, Math.Min(1, v)), drag == id ? 60 : 22), f = Math.Max(h, w * sv); Draw.Round(Cv, x, y, f, h, h / 2, 0xFFFFFF, App.Dark ? .92 : 1); Mid(g, 15, x + h / 2, y + h / 2, .85, 0x3A3C42); Zone(id, x, y, w, h, null); }
+    // Porta davanti l'app che ha mandato la notifica; se non ha una finestra la apre. Alcune (Sicurezza di Windows, AutoPlay) non sono app che si aprono.
+    static bool Launch(string id, Action first) { if (string.IsNullOrEmpty(id)) return false; var w = Shell.List().Find(z => string.Equals(z.Aumid, id, StringComparison.OrdinalIgnoreCase)); if (w != null) { first(); Shell.Activate(w.H); return true; } string t = @"shell:AppsFolder\" + id; var it = Icons.Item(t); if (it == null) return false; Marshal.ReleaseComObject(it); first(); Shell.Run(t); return true; }
     static string OnOff(int v) { return v < 0 ? "Non disponibile" : v == 1 ? "Attivo" : "Spento"; }
 
     protected override void Paint() { hits.Clear(); Panel(); if (trans) Mix(); else Body(); }
     void MainPage() {
         int m = App.Dip(18); double x = PX + m, w = PW - 2 * m, y = PY + App.Dip(16), g = App.Dip(10), tw = (w - g) / 2, th = App.Dip(56);
         var now = DateTime.Now; string day = now.ToString("dddd d MMMM"); Tx(char.ToUpper(day[0]) + day.Substring(1), 17, 600, x + App.Dip(4), y + App.Dip(12), hot == 43 ? .8 : 1); Zone(43, x, y - App.Dip(6), w, App.Dip(34), () => Go("calendario")); y += App.Dip(36);
-        int wf = wifi, bl = blue; Tile(1, x, y, tw, th, "\uE701", "Wi\u2011Fi", OnOff(wf), wf, () => { if (wf < 0) return; wifi = 1 - wf; Job(() => SetRadio(RadioKind.WiFi, wf == 0)); }); Tile(2, x + tw + g, y, tw, th, "\uE702", "Bluetooth", OnOff(bl), bl, () => { if (bl < 0) return; blue = 1 - bl; Job(() => SetRadio(RadioKind.Bluetooth, bl == 0)); }); y += th + g;
+        int wf = wifi, bl = blue; Tile(1, x, y, tw, th, "\uE701", "Wi\u2011Fi", wf == 1 ? (Status.Wifi ? "Connesso" : "Non connesso") : OnOff(wf), wf, () => { if (wf < 0) return; wifi = 1 - wf; Job(() => SetRadio(RadioKind.WiFi, wf == 0)); }); Tile(2, x + tw + g, y, tw, th, "\uE702", "Bluetooth", OnOff(bl), bl, () => { if (bl < 0) return; blue = 1 - bl; Job(() => SetRadio(RadioKind.Bluetooth, bl == 0)); }); y += th + g;
         Tile(3, x, y, tw, th, "\uE793", "Aspetto", dark ? "Scuro" : "Chiaro", dark ? 1 : 0, () => SetDark(!dark)); Tile(4, x + tw + g, y, tw, th, "\uE713", "Impostazioni", null, 0, () => { Shell.Run("ms-settings:"); Close(); }); y += th + g + App.Dip(2); double sh = App.Dip(38);
         if (bright >= 0) { Slider(10, x, y, w, sh, "\uE706", bright); y += sh + g; } Slider(11, x, y, w - sh - g, sh, Status.Mute || Status.Vol <= 0 ? "\uE74F" : "\uE767", Status.Mute ? 0 : Status.Vol); Draw.Round(Cv, x + w - sh, y, sh, sh, sh / 2, App.Ink, .13 + .08 * An.Get(344, hot == 44 ? 1 : 0, 18)); Mid("\uE7F5", 15, x + w - sh / 2, y + sh / 2, 1); Zone(44, x + w - sh, y, sh, sh, () => Go("audio")); y += sh + g;
         if (hasMedia) {
@@ -94,12 +96,13 @@ sealed partial class Centro : Flyout {
         listTop = y; listRel = y - PY; double lh = PY + PH - App.Dip(14) - y; if (lh < App.Dip(30)) return; if (ns == null || ns.Count == 0) { Tx(ns == null ? "Carico\u2026" : denied ? "Accesso alle notifiche non consentito. Clicca per aprire quelle di Windows." : "Nessuna notifica", 13, 400, x + App.Dip(4), y + App.Dip(12), .65, (int)w); if (denied) Zone(31, x, y, w, App.Dip(24), Native); contentH = 0; return; }
         Cv.T = (int)y; Cv.B = Math.Min(Cv.H, (int)(y + lh)); double cy = y - scroll; int id = 100, seq = 0, tick = Environment.TickCount; bool gone = false, moving = false;
         foreach (var n in ns) {
-            var tt = Text.Get(n.Title, Text.UI, App.Dip(13), 600, (int)(w - App.Dip(28))); var tb = Text.Get(n.Body, Text.UI, App.Dip(12.5), 400, (int)(w - App.Dip(28)), 3); double h = App.Dip(34) + (tt == null ? 0 : tt.H) + (tb == null ? 0 : tb.H + App.Dip(1)) + App.Dip(8), o = n.Out == 0 ? 0 : App.Motion ? Math.Max(0, Math.Min(1, (tick - n.Out) / 330.0)) : 1; if (n.Out != 0) { if (o >= 1) { gone = true; id += 2; continue; } moving = true; }
+            var tt = Text.Get(n.Title, Text.UI, App.Dip(13), 600, (int)(w - App.Dip(28))); var tb = Text.Get(n.Body, Text.UI, App.Dip(12.5), 400, (int)(w - App.Dip(28)), 8); double h = App.Dip(34) + (tt == null ? 0 : tt.H) + (tb == null ? 0 : tb.H + App.Dip(1)) + App.Dip(8), o = n.Out == 0 ? 0 : App.Motion ? Math.Max(0, Math.Min(1, (tick - n.Out) / 330.0)) : 1; if (n.Out != 0) { if (o >= 1) { gone = true; id += 2; continue; } moving = true; }
             double sl = Math.Min(1, o / .6), inn = An.Get(1000000 + (int)n.Id, 1, 15.0 / (1 + .32 * Math.Min(seq++, 8)), App.Offscreen ? 1 : 0), al = (1 - sl * sl) * Math.Min(1, inn), full = h, co = o < .45 ? 0 : (o - .45) / .55; h = (h + App.Dip(8)) * (1 - co * co * (3 - 2 * co)) - App.Dip(8); double x0 = x, y0 = cy; x += sl * sl * w * .8; cy += (1 - inn) * App.Dip(16); if (co > 0) al = 0;
             if (cy + full > y && cy < y + lh && al > .01) { double keep = h; h = full; var note = n; bool over = hot == id || hot == id + 1; Draw.Round(Cv, x, cy, w, h, App.Dip(18), App.Ink, (.10 + .06 * An.Get(2000000 + (int)n.Id, over ? 1 : 0, 18)) * al); Tx(n.App, 11.5, 600, x + App.Dip(14), cy + App.Dip(17), .7 * al, (int)(w - App.Dip(100))); double top = Math.Max(cy, y), bot = Math.Min(cy + h, y + lh);
                 if (over) Mid("\uE711", 11, x + w - App.Dip(18), cy + App.Dip(17), (hot == id + 1 ? 1 : .7) * al); else { var wg = Text.Get(n.When, Text.UI, App.Dip(11.5), 400); if (wg != null) Draw.Text(Cv, wg, (int)(x + w - App.Dip(14) - wg.W), (int)(cy + App.Dip(17) - wg.H / 2), App.Ink, .6 * al); }
                 double ty = cy + App.Dip(29); if (tt != null) { Draw.Text(Cv, tt, (int)(x + App.Dip(14)), (int)ty, App.Ink, al); ty += tt.H + App.Dip(1); } if (tb != null) Draw.Text(Cv, tb, (int)(x + App.Dip(14)), (int)ty, App.Ink, .85 * al);
-                if (n.Out == 0) Zone(id, x, top, w, bot - top, () => { if (note.Aumid.Length > 0) { Shell.Run(@"shell:AppsFolder\" + note.Aumid); uint gone1 = note.Id; Job(() => Erase(new List<uint> { gone1 })); Close(); } }); if (n.Out == 0 && cy + App.Dip(32) > y) Zone(id + 1, x + w - App.Dip(34), Math.Max(top, cy), App.Dip(34), App.Dip(32), () => Remove(note.Id)); h = keep; }
+                if (n.Out == 0) Zone(id, x, top, w, bot - top, () => { uint gone1 = note.Id; if (Launch(note.Aumid, () => Job(() => Erase(new List<uint> { gone1 })))) Close(); else Native(); }); // prima si mette in coda la cancellazione: portare davanti l'app puo' chiudere subito il centro
+                if (n.Out == 0 && cy + App.Dip(32) > y) Zone(id + 1, x + w - App.Dip(34), Math.Max(top, cy), App.Dip(34), App.Dip(32), () => Remove(note.Id)); h = keep; }
             x = x0; cy = y0 + h + App.Dip(8); id += 2;
         }
         if (gone) { var left = new List<Note>(ns); left.RemoveAll(n => n.Out != 0 && tick - n.Out >= (App.Motion ? 330 : 0)); notes = left; leaving = left.Exists(n => n.Out != 0); again = true; } if (moving) again = true;
@@ -114,7 +117,7 @@ sealed partial class Centro : Flyout {
     void Drag(IntPtr l) { foreach (var h in hits) if (h.Id == drag) { float v = (float)Math.Max(0, Math.Min(1, (N.Lo(l) - h.X) / h.W)); if (drag == 10) SetBright(v); else if (drag == 11) Status.SetVol(v); else { int i = drag - 3500; var o = voices; if (o != null && i < o.Count) VoiceVol(o[i], v); } Dirty = true; return; } }
 
     // Clic, doppio clic e pressione lunga. Dove c'e' una pagina di dettaglio il clic singolo aspetta un attimo, per non spegnere il Wi-Fi a chi fa doppio clic.
-    int downId = -1, downX, downY, lastId = -1, lastAt; bool held, icon; Action later;
+    int wheel, downId = -1, downX, downY, lastId = -1, lastAt; bool held, icon; Action later;
     static int Twice { get { return (int)Math.Min(320, N.GetDoubleClickTime()); } }
     static string PageOf(int id) { return id == 1 ? "wifi" : id == 2 ? "blue" : null; }
     static bool Slides(int id) { return id == 10 || id == 11 || id >= 3500 && id < 3600; }
@@ -140,7 +143,9 @@ sealed partial class Centro : Flyout {
             case 0x201: if (Outside(m, l)) break; Press(l); return IntPtr.Zero;
             case 0x202: Lift(l); return IntPtr.Zero;
             case 0x205: { int i = Hit(l); if (i >= 0 && page == "wifi" && hits[i].Id >= 1000 && hits[i].Id < 2000 && hits[i].Id % 10 == 0) { int k = (hits[i].Id - 1000) / 10; var n = nets; if (n != null && k < n.Count) Expand(n[k]); } else if (i >= 0 && PageOf(hits[i].Id) != null) Go(PageOf(hits[i].Id)); } return IntPtr.Zero;
-            case 0x20A: if (page == "calendario") { month += N.Hi(w) > 0 ? -1 : 1; Dirty = true; return IntPtr.Zero; } target -= N.Hi(w) / 120.0 * App.Dip(80); Dirty = true; return IntPtr.Zero;
+            case 0x20A: if (page == "calendario") { wheel += N.Hi(w); int q = wheel / 120; wheel -= q * 120; if (q != 0) { month -= q; Dirty = true; } return IntPtr.Zero; } // il touchpad manda tanti piccoli scatti
+                if (hot == 11 && Status.Vol >= 0) { Status.Turn(.04f * N.Hi(w) / 120f); Dirty = true; return IntPtr.Zero; } if (hot == 10 && bright >= 0) { SetBright(bright + .04f * N.Hi(w) / 120f); Dirty = true; return IntPtr.Zero; }
+                target -= N.Hi(w) / 120.0 * App.Dip(80); Dirty = true; return IntPtr.Zero;
         }
         return base.On(m, w, l);
     }

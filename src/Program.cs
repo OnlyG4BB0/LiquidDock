@@ -7,11 +7,11 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("LiquidDock")]
 [assembly: System.Reflection.AssemblyProduct("LiquidDock")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 static class Program {
-    public const string VERSION = "1.2";
+    public const string VERSION = "1.3";
     const string RUN = @"Software\Microsoft\Windows\CurrentVersion\Run", NAME = "LiquidDock"; static Dock dock;
 
     [STAThread] static int Main(string[] a) {
@@ -27,6 +27,7 @@ static class Program {
                 case "--centro": return RunCentro(a);
                 case "--launcher": return RunLauncher(a);
                 case "--icone": return Cache.Serve(a[1]);
+                case "--admin": return RunAdmin(a[1]);
                 case "--scrivania": return Desk.Serve(a.Length > 1 ? a[1] : "ricorda");
                 case "--anteprima": App.Offscreen = true; return Preview(a);
                 case "--prova": App.Test = true; return RunDock();
@@ -63,6 +64,13 @@ static class Program {
             finally { WinKey.Stop(); dock.Quit(); GC.KeepAlive(mx); }
         }
         return 0;
+    }
+    // La richiesta di Windows compare di sicuro davanti se chi la fa ha la finestra in primo piano: questa, invisibile, serve a quello.
+    sealed class Asker : Win { public Asker() { var s = App.Screen; Create("LiquidDockPermessi", 0x80000 | 0x8 | 0x80, 0x80000000, (s.l + s.r) / 2, (s.t + s.b) / 2, 1, 1); N.SetLayeredWindowAttributes(Hwnd, 0, 1, 2); N.SetPropW(Hwnd, App.CONSENT, (IntPtr)1); N.ShowWindow(Hwnd, 5); App.Focus(Hwnd); } }
+    [MethodImpl(MethodImplOptions.NoInlining)] static int RunAdmin(string t) {
+        App.ReadSystem(); IntPtr was = N.GetForegroundWindow(); var w = new Asker(); if (App.Test || Environment.GetEnvironmentVariable("LD_PROVA") == "1") Log.Write("[prova] richiesta per " + t + ", in primo piano " + (N.GetForegroundWindow() == w.Hwnd)); N.AllowSetForegroundWindow(0xFFFFFFFF);
+        var e = new SHEXEC { cb = System.Runtime.InteropServices.Marshal.SizeOf(typeof(SHEXEC)), mask = 0x100, h = w.Hwnd, verb = "runas", file = t, show = 1, dir = t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && Path.IsPathRooted(t) ? Path.GetDirectoryName(t) : null }; // 0x100: si aspetta che l'avvio sia finito prima di uscire
+        if (N.ShellExecuteExW(ref e)) return 0; int c = System.Runtime.InteropServices.Marshal.GetLastWin32Error(); if (c != 1223) Log.Write("avvio come amministratore non riuscito: " + t + " (" + c + ")"); else if (N.IsWindow(was)) N.SetForegroundWindow(was); return 1; // 1223: ha risposto No, si torna dov'era
     }
     [MethodImpl(MethodImplOptions.NoInlining)] static int RunCentro(string[] a) {
         Config.Load(); App.ReadSystem(); int r = App.Screen.r - App.Dip(16), b = App.Screen.b - App.Dip(90); if (a.Length > 2) { int.TryParse(a[1], out r); int.TryParse(a[2], out b); } string p = a.Length > 3 && Array.IndexOf(Centro.Names, a[3]) > 0 ? a[3] : ""; int from = 0; if (a.Length > 4) int.TryParse(a[4], out from); if (Array.IndexOf(a, "prova") >= 0) App.Test = true; new Centro().OpenAt(r, b, p, from); App.Loop(); return 0;
@@ -124,7 +132,7 @@ static class Program {
     [MethodImpl(MethodImplOptions.NoInlining)] static int Preview(string[] a) {
         string what = a[1], file = a[2]; int w = 1920, h = 1080; App.Scale = a.Length > 3 ? double.Parse(a[3], System.Globalization.CultureInfo.InvariantCulture) : 1.25; if (a.Length > 5) { w = int.Parse(a[4]); h = int.Parse(a[5]); } bool light = Array.IndexOf(a, "chiaro") >= 0; Config.Load(); App.ReadSystem(); App.Dark = !light; App.Screen = new RECT { r = w, b = h };
         var bg = new uint[w * h]; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { double u = x / (double)w, v = y / (double)h, s = Math.Sin(u * 9 + v * 5) * .5 + .5, q = Math.Sin(u * 4 - v * 11 + 1) * .5 + .5; int r = (int)(40 + 190 * s * (1 - v * .4)), g = (int)(60 + 130 * q), b = (int)(120 + 120 * (1 - s)); if (((x + y * 2) / 46) % 5 == 0) { r = Math.Min(255, r + 60); g = Math.Min(255, g + 60); b = Math.Min(255, b + 60); } bg[y * w + x] = 0xFF000000 | (uint)r << 16 | (uint)g << 8 | (uint)b; }
-        var list = new List<GlassWindow>(); var d = new Dock(); d.Setup(); d.Demo(what == "dock" ? 3 : -1); list.Add(d); if (what.StartsWith("launcher")) { App.Test = Array.IndexOf(a, "elenco") >= 0; var q = new Launcher(); q.Demo(d.BarHeight + App.Dip(12), what.Length > 9 ? what.Substring(9) : "cartelle"); list.Add(q); } if (what.StartsWith("centro")) { var c = new Centro(); c.Demo(); if (what.Length > 7) c.DemoPage(what.Substring(7)); c.OpenAt(d.X + d.W - App.Dip(130), h - d.BarHeight - App.Dip(12), what.Length > 7 ? what.Substring(7) : ""); list.Add(c); }
+        var list = new List<GlassWindow>(); var d = new Dock(); d.Setup(); d.Demo(what == "dock" || what == "distintivi" ? 3 : -1); if (what == "distintivi") d.DemoNotes(); list.Add(d); if (what.StartsWith("launcher")) { App.Test = Array.IndexOf(a, "elenco") >= 0; var q = new Launcher(); q.Demo(d.BarHeight + App.Dip(12), what.Length > 9 ? what.Substring(9) : "cartelle"); list.Add(q); } if (what.StartsWith("centro")) { var c = new Centro(); c.Demo(); if (what.Length > 7) c.DemoPage(what.Substring(7)); c.OpenAt(d.X + d.W - App.Dip(130), h - d.BarHeight - App.Dip(12), what.Length > 7 ? what.Substring(7) : ""); list.Add(c); }
         if (what == "impostazioni") { var o = new Settings(); o.OpenNow(); list.Add(o); }
         if (what == "volume") { var o = new Osd(); o.Pop(0, .62, false, h - d.BarHeight - App.Dip(14)); list.Add(o); var o2 = new Osd(); o2.Pop(1, .35, false, h - d.BarHeight - App.Dip(74)); list.Add(o2); }
         if (what == "menu") { var m = new Menu(); m.OpenAt(w / 2, h - d.BarHeight - App.Dip(12), new List<Entry> { new Entry("Documento senza titolo", "\uE8A7", null), new Entry { Sep = true }, new Entry("Nuova finestra", "\uE8A7", null), new Entry("Rimuovi dal Dock", "\uE77A", null), new Entry("Chiudi", "\uE711", null) }, null); list.Add(m); }
