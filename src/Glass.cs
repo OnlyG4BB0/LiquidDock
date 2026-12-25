@@ -293,11 +293,13 @@ static unsafe class Text {
     static IntPtr Font(string face, int px, int wt) { string k = face + px + "/" + wt; IntPtr f; if (!fonts.TryGetValue(k, out f)) fonts[k] = f = N.CreateFontW(-px, 0, 0, 0, wt, 0, 0, 0, 1, 0, 0, 4, 0, face); return f; }
     public static void Reset() { cache.Clear(); foreach (var f in fonts.Values) N.DeleteObject(f); fonts.Clear(); if (pad != null) pad.Dispose(); pad = null; }
 
+    // Dove finisce ogni carattere, con la stessa precisione con cui poi viene disegnato.
+    public static int[] Widths(string s, string face, int px, int wt) { int q = px > 30 ? 2 : 4, fit; if (pad == null) pad = new Dib(8, 8); IntPtr old = N.SelectObject(pad.Dc, Font(face, px * q, wt)); var d = new int[s.Length]; SIZE z; N.GetTextExtentExPointW(pad.Dc, s, s.Length, 0x7FFFFFF, out fit, d, out z); N.SelectObject(pad.Dc, old); for (int i = 0; i < d.Length; i++) d[i] = (d[i] + q / 2) / q; return d; }
     // maxW > 0 tronca con i puntini; lines > 1 va a capo.
-    public static Glyph Get(string s, string face, int px, int wt, int maxW = 0, int lines = 1) {
-        if (string.IsNullOrEmpty(s)) return null; string k = face + px + "/" + wt + "/" + maxW + "/" + lines + "|" + s; Glyph g; if (cache.TryGetValue(k, out g)) return g;
+    public static Glyph Get(string s, string face, int px, int wt, int maxW = 0, int lines = 1, bool rtl = false) {
+        if (string.IsNullOrEmpty(s)) return null; string k = face + px + "/" + wt + "/" + maxW + "/" + lines + (rtl ? "r|" : "|") + s; Glyph g; if (cache.TryGetValue(k, out g)) return g;
         if (cache.Count > Max) cache.Clear();
-        uint fmt = 0x800 | (lines > 1 ? 0x10u | 0x2000 : 0x20u) | (maxW > 0 ? 0x8000u : 0); // NOPREFIX, WORDBREAK|EDITCONTROL o SINGLELINE, END_ELLIPSIS
+        uint fmt = 0x800 | (lines > 1 ? 0x10u | 0x2000 : 0x20u) | (maxW > 0 ? 0x8000u : 0) | (rtl ? 0x20000u : 0); // NOPREFIX, WORDBREAK|EDITCONTROL o SINGLELINE, END_ELLIPSIS
         // GDI alle misure piccole lascia i bordi a scaletta: si disegna 4 volte piu' grande (3 per i testi lunghi) e si fa la media.
         int q = lines > 1 ? 3 : px > 30 ? 2 : 4; if (pad == null) pad = new Dib(8, 8); IntPtr f = Font(face, px * q, wt), old = N.SelectObject(pad.Dc, f);
         var r = new RECT { r = maxW > 0 ? maxW * q : 16000, b = 8000 }; N.DrawTextW(pad.Dc, s, s.Length, ref r, fmt | 0x400); N.SelectObject(pad.Dc, old);

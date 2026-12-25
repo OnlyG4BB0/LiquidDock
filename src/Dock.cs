@@ -13,7 +13,7 @@ sealed class Item {
 
 sealed class Dock : GlassWindow {
     readonly List<Item> pins = new List<Item>(), run = new List<Item>(); List<Item> all = new List<Item>(); readonly Item launch = new Item { K = Kind.Launcher, Name = "App", Life = 1 }, trash = new Item { K = Kind.Trash, Name = "Cestino", Target = "cestino|0", Life = 1 }, sepRun = new Item { K = Kind.Sep }, sepTrash = new Item { K = Kind.Sep, Life = 1 }, sepStat = new Item { K = Kind.Sep, Life = 1 };
-    public readonly TrayHost Tray = new TrayHost(); TrayFlyout flyTray; Band band; Menu menu; Osd osd; Sensor sensor; DeskWatch desk; uint confThread; IntPtr confWin; int confAt, lightAt; float light = -1; int spawned; bool panel, seen; string started = ""; readonly N.WinEventProc evp; readonly List<IntPtr> hooks = new List<IntPtr>(); uint shellMsg; IntPtr lastFg, lastApp;
+    public readonly TrayHost Tray = new TrayHost(); TrayFlyout flyTray; Band band; Menu menu; Osd osd; Sensor sensor; DeskWatch desk; uint confThread; IntPtr confWin; int confAt, lightAt; float light = -1; int spawned; bool panel, seen; string started = ""; readonly N.WinEventProc evp; readonly List<IntPtr> hooks = new List<IntPtr>(); uint shellMsg; IntPtr lastFg, lastApp, lastUser; int spoken;
     Spring hoverS, slideS = new Spring { X = 1, To = 1 }, statS; double labA, zoneA, zoneX, zoneW; Item label; double hover { get { return Math.Max(0, hoverS.X); } } double slide { get { return slideS.X; } }
     double mx = -1, pillL, pillW, itemsW, statW, icon, pad, gap, sepW, pillH, bottom, growth; int mouseX = -1, mouseY, hot = -1, hotStat = -1, down = -1, downStat = -1, downX, downY; bool inside, covered, full, reveal, dragging, quitting, appbar; string clock = "", date = ""; long trashN = -1;
     double[] sx = new double[6]; // inizio di: app in background, rete, volume, batteria, orologio, fine
@@ -189,6 +189,11 @@ sealed class Dock : GlassWindow {
        
         spawned = Environment.TickCount | 1; Capturer.Hold(900); if (!Shell.Self(args)) WinKey.Cancel(); else { panel = true; seen = false; N.SetTimer(Hwnd, (IntPtr)3, 120, IntPtr.Zero); Reveal(); } // il timer 3 si accorge quando il pannello si chiude, anche se davanti c'e' un video a schermo intero
     }
+    // Traduttore: un secondo Windows+T lo chiude, o lo riporta davanti se si era cliccato altrove.
+    void Translate() {
+        const string C = "LiquidDockTraduci"; if (Open(C)) { IntPtr h = N.FindWindowW(C, null); WinKey.Cancel(); if (N.GetForegroundWindow() == h) N.PostMessageW(h, 0x100, (IntPtr)27, IntPtr.Zero); else App.Focus(h); return; } // come Esc: con del testo scritto prima svuota, e Ctrl+Z lo riporta
+        if (spoken != 0 && Environment.TickCount - spoken < 700) return; spoken = Environment.TickCount | 1; IntPtr f = N.GetAncestor(N.GetForegroundWindow(), 2); if (!Writer.Good(f)) f = lastUser; Capturer.Hold(900); if (!Shell.Self("--traduci " + f.ToInt64())) WinKey.Cancel();
+    }
     void Context() {
         var l = new List<Entry>(); object owner = this; int cx = X + mouseX;
         if (hot >= 0) {
@@ -201,7 +206,7 @@ sealed class Dock : GlassWindow {
             }
         }
         if (l.Count == 0) {
-            l.Add(new Entry("Impostazioni della barra\u2026", "\uE713", () => Shell.Self("--impostazioni"))); l.Add(new Entry { Sep = true });
+            l.Add(new Entry(Config.Translate ? "Traduci mentre scrivi   Win+T" : "Traduci mentre scrivi", "\uE8C1", Translate)); l.Add(new Entry("Impostazioni della barra\u2026", "\uE713", () => Shell.Self("--impostazioni"))); l.Add(new Entry { Sep = true });
             l.Add(new Entry("Nascondi quando \u00e8 coperto", "", () => { Config.Auto = !Config.Auto; Config.Save(); if (!App.Test) Reserve(!Config.Auto); Cover(); }) { Check = Config.Auto });
             l.Add(new Entry("Ingrandisci le icone", "", () => { Config.Zoom = Config.Zoom > 1.01 ? 1 : 1.4; Config.Save(); Reload(); }) { Check = Config.Zoom > 1.01 });
             l.Add(new Entry { Sep = true }); double[] sz = { 34, 42, 50 }; string[] nm = { "Barra piccola", "Barra media", "Barra grande" }; for (int n = 0; n < 3; n++) { double v = sz[n]; l.Add(new Entry(nm[n], "", () => { Config.Icon = v; Config.Save(); Reload(); }) { Check = Math.Abs(Config.Icon - v) < 4 }); } l.Add(new Entry { Sep = true });
@@ -263,6 +268,9 @@ sealed class Dock : GlassWindow {
             case 4: Config.WinKey = WinKey.On = v != 0; Config.Save(); break;
             case 5: Config.Capture = v != 0; Config.Save(); foreach (var g in App.All) g.Live(Config.Capture); break;
             case 6: Config.Desk = v != 0; Config.Save(); if (Config.Desk) desk.Start(); else { desk.Stop(); Desk.Forget(); } break;
+            case 7: Config.Translate = WinKey.T = v != 0; Config.Save(); break;
+            case 8: { int a = v / 100, b = v % 100; if (a >= 0 && a < Lang.All.Length && b < Lang.All.Length) { Config.From = Lang.All[a].Id; Config.To = Lang.All[b].Id; Config.Save(); } } break;
+            case 9: Config.At = v; Config.Save(); break;
         }
     }
     public void Reload() { Text.Reset(); foreach (var i in all) { i.Asked = false; i.Icon = null; } App.ReadSystem(); Metrics(); Rebuild(); sensor.Fit(); if (!App.Test) Reserve(!Config.Auto); Dirty = true; if (Bd.Frozen && slideS.X < .5) Regrab(); }
@@ -281,7 +289,7 @@ sealed class Dock : GlassWindow {
     }
     void Light() { if (confAt != 0 && lightAt != 0 && Math.Abs(confAt - lightAt) < 1500) { N.ShowWindowAsync(confWin, 0); Box(1); confAt = 0; } }
     void Box(int k) { osd.Pop(k, k == 0 ? Math.Max(0, Status.Vol) : light, k == 0 && (Status.Mute || Status.Vol < 0), App.Screen.b - BarHeight - App.Dip(14)); Dirty = true; }
-    void Fg(IntPtr h) { h = N.GetAncestor(h, 3); lastFg = h; string c = N.Cls(h); if (c == "LiquidDockLauncher") { seen = true; started = ""; WinKey.Flush(); } if (c != "Shell_TrayWnd" && c != "ForegroundStaging" && c != "Windows.UI.Core.CoreWindow") lastApp = h; // finestre di servizio di Windows che passano davanti per un attimo
+    void Fg(IntPtr h) { h = N.GetAncestor(h, 3); lastFg = h; string c = N.Cls(h); if (c == "LiquidDockLauncher") { seen = true; started = ""; WinKey.Flush(); } else if (c == "LiquidDockTraduci") { spoken = 0; WinKey.Flush(); } if (Writer.Good(h)) lastUser = h; if (c != "Shell_TrayWnd" && c != "ForegroundStaging" && c != "Windows.UI.Core.CoreWindow") lastApp = h; // finestre di servizio di Windows che passano davanti per un attimo
         foreach (var i in all) if (i.Alert && i.Wins.Contains(h)) i.Alert = false; Dirty = true; }
     public void Edge(uint m, IntPtr w, int x, int y) { On(m, w, N.Pack(x, y)); } // dalla striscia sul bordo
     protected override IntPtr On(uint m, IntPtr w, IntPtr l) {
@@ -316,7 +324,7 @@ sealed class Dock : GlassWindow {
             case App.WM_CONFIG: Change((int)w, (int)l); return IntPtr.Zero;
             case App.WM_DESK: desk.Changed(); return IntPtr.Zero;
             case App.WM_VOLKEY: if (w == (IntPtr)0xAD) Status.ToggleMute(); else Status.Nudge(w == (IntPtr)0xAF ? .02f : -.02f); Box(0); return IntPtr.Zero;
-            case App.WM_WINKEY: if (w != IntPtr.Zero) { Nth((int)w, ((int)l & 1) != 0, (int)l == 3); return IntPtr.Zero; } WinKey.Ack(); Click(launch, false); return IntPtr.Zero;
+            case App.WM_WINKEY: if (w == (IntPtr)11) { App.Nudge(); Translate(); return IntPtr.Zero; } if (w == (IntPtr)12) { WinKey.Keep(true); return IntPtr.Zero; } if (w != IntPtr.Zero) { Nth((int)w, ((int)l & 1) != 0, (int)l == 3); return IntPtr.Zero; } WinKey.Ack(); Click(launch, false); return IntPtr.Zero;
             case 0x4A: { var c = (COPYDATA)Marshal.PtrToStructure(l, typeof(COPYDATA)); if (c.id == (IntPtr)0x4C44 && c.cb > 2 && c.cb < 1024) PinApp(Marshal.PtrToStringUni(c.p, c.cb / 2)); } return (IntPtr)1;
             case App.WM_ICONS: Loaded(); return IntPtr.Zero;
             case 0x8015: return (IntPtr)(w == IntPtr.Zero ? Tray.Count : w == (IntPtr)1 ? (Shown ? 1 : 0) : w == (IntPtr)20 ? Tray.Items.FindAll(i => i.Ok && i.Icon != null).Count : w == (IntPtr)30 ? NoteOf(l) : w == (IntPtr)50 ? (int)Math.Round(Status.Vol * 100) : w == (IntPtr)99 ? pins.Count : (int)w >= 100 && (int)w < 100 + all.Count ? (int)(all[(int)w - 100].X + all[(int)w - 100].W / 2) : (int)w >= 10 && (int)w < 15 ? (int)(pillL + pillW - pad - statW + (sx[(int)w - 10] + sx[(int)w - 9]) / 2) : all.Count); // diagnostica

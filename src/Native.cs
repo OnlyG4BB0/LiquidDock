@@ -119,6 +119,17 @@ static class N {
     [DllImport(U)] public static extern bool OpenClipboard(IntPtr h);
     [DllImport(U)] public static extern bool CloseClipboard();
     [DllImport(U)] public static extern IntPtr GetClipboardData(uint f);
+    [DllImport(U)] public static extern IntPtr SetClipboardData(uint f, IntPtr h);
+    [DllImport(U)] public static extern bool EmptyClipboard();
+    [DllImport(U)] public static extern uint EnumClipboardFormats(uint f);
+    [DllImport(U)] public static extern uint GetClipboardSequenceNumber();
+    [DllImport(U)] public static extern IntPtr GetClipboardOwner();
+    [DllImport(U, CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormatW(string s);
+    [DllImport(U, CharSet = CharSet.Unicode)] public static extern int GetClipboardFormatNameW(uint f, StringBuilder s, int n);
+    [DllImport(U)] public static extern IntPtr SetCursor(IntPtr c);
+    [DllImport(K)] public static extern IntPtr GlobalAlloc(uint f, IntPtr n);
+    [DllImport(K)] public static extern IntPtr GlobalFree(IntPtr h);
+    [DllImport(K)] public static extern IntPtr GlobalSize(IntPtr h);
     [DllImport(K)] public static extern IntPtr GlobalLock(IntPtr h);
     [DllImport(K)] public static extern bool GlobalUnlock(IntPtr h);
     [DllImport(U, CharSet = CharSet.Unicode)] public static extern bool SetWindowTextW(IntPtr h, string s);
@@ -142,6 +153,7 @@ static class N {
     [DllImport(G)] public static extern int GetObjectW(IntPtr o, int n, out BITMAP b);
     [DllImport(G)] public static extern int GetDIBits(IntPtr d, IntPtr b, uint s, uint n, uint[] bits, ref BMI i, uint u);
     [DllImport(G, CharSet = CharSet.Unicode)] public static extern IntPtr CreateFontW(int h, int w, int e, int o, int wt, uint i, uint u, uint s, uint cs, uint op, uint cp, uint q, uint pf, string n);
+    [DllImport(G, CharSet = CharSet.Unicode)] public static extern bool GetTextExtentExPointW(IntPtr d, string s, int n, int max, out int fit, int[] dx, out SIZE z);
     [DllImport(G)] public static extern uint SetTextColor(IntPtr d, uint c);
     [DllImport(G)] public static extern int SetBkMode(IntPtr d, int m);
 

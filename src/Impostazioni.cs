@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 sealed class Settings : Flyout {
     struct Zone { public double X, Y, W, H; public int Id; public Action Do; }
     readonly List<Zone> hits = new List<Zone>(); int hot = -1, down = -1, drag = -1; bool moving, on, auto, sure; int sureAt; POINT grip; int gx, gy; double scroll, target, top, contentH; string ram = ""; Img icon; uint pid;
-    static readonly double[] sizes = { 34, 42, 50 }; const int HIGH = 750;
+    static readonly double[] sizes = { 34, 42, 50 }; const int HIGH = 808;
     protected override string Title { get { return "Impostazioni di LiquidDock"; } }
     public Settings() { AppWindow = true; From = .94; Make("LiquidDockImpostazioni", true); }
 
@@ -23,7 +23,7 @@ sealed class Settings : Flyout {
     }
     void Send(int key, int value) {
         IntPtr b = Bar; Dirty = true; if (b != IntPtr.Zero) { N.PostMessageW(b, App.WM_CONFIG, (IntPtr)key, (IntPtr)value); return; }
-        double i = Config.Icon, z = Config.Zoom; bool a = Config.Auto, w = Config.WinKey, c = Config.Capture, k = Config.Desk; Config.Load(); Config.Icon = i; Config.Zoom = z; Config.Auto = a; Config.WinKey = w; Config.Capture = c; Config.Desk = k; Config.Save(); if (!k) Desk.Forget(); // barra spenta: si rilegge il file e si cambia solo cio' che si vede qui
+        double i = Config.Icon, z = Config.Zoom; bool a = Config.Auto, w = Config.WinKey, c = Config.Capture, k = Config.Desk, t = Config.Translate; Config.Load(); Config.Icon = i; Config.Zoom = z; Config.Auto = a; Config.WinKey = w; Config.Capture = c; Config.Desk = k; Config.Translate = t; Config.Save(); if (!k) Desk.Forget(); // barra spenta: si rilegge il file e si cambia solo cio' che si vede qui
     }
     void Reflow() { // cambiata risoluzione o scala
         var s = App.Screen; int x = X + Pad, y = Y + Pad; Pad = Radius = App.Dip(26); icon = Icons.OfExe(Program.Me, App.Dip(56)); int w = Math.Min(App.Dip(500), s.r - s.l - App.Dip(16)), h = Math.Min(App.Dip(HIGH), s.b - s.t - App.Dip(90));
@@ -58,8 +58,9 @@ sealed class Settings : Flyout {
         string[] nm = { "Piccola", "Media", "Grande" }; for (int i = 0; i < 3; i++) { int k = i; Mid(nm[i], Text.UI, 12.5, i == sel ? 600 : 400, gsx + App.Dip(3) + cell * (i + .5), gsy + gh / 2, i == sel ? 1 : .8); Add(10 + i, gsx + App.Dip(3) + cell * i, gsy, cell, gh, () => { Config.Icon = sizes[k]; Send(1, (int)(sizes[k] * 10)); }); }
         y += r; Line(x, y, w); Words("Ingrandimento icone", Config.Zoom > 1.01 ? "Al passaggio del mouse: " + Config.Zoom.ToString("0.0#") + " volte" : "Nessuno", x, y, r, App.Dip(210)); double tw = App.Dip(214), tx = x + w - tw - App.Dip(20), th = App.Dip(6), cy = y + r / 2, f = An.Get(20, (Config.Zoom - 1) / .8, drag == 20 ? 70 : 20), kn = App.Dip(20); Draw.Round(Cv, tx, cy - th / 2, tw, th, th / 2, App.Ink, .18); Draw.Round(Cv, tx, cy - th / 2, Math.Max(th, tw * f), th, th / 2, 0x0A84FF, 1); Draw.Round(Cv, tx + (tw - kn) * f - 1, cy - kn / 2, kn + 2, kn + 2, kn / 2 + 1, 0, .16); Draw.Round(Cv, tx + (tw - kn) * f, cy - kn / 2, kn, kn, kn / 2, 0xFFFFFF, 1); Add(20, tx - App.Dip(8), cy - App.Dip(17), tw + App.Dip(16), App.Dip(34), null); y += r + App.Dip(16);
 
-        y = Header("Comportamento", x, y); Card(x, y, w, 5 * r); y = Switch(30, "Nascondi quando \u00e8 coperta", "La barra lascia spazio alle finestre e torna dal bordo in basso", x, y, w, Config.Auto, () => { Config.Auto = !Config.Auto; Send(3, Config.Auto ? 1 : 0); }); Line(x, y, w);
+        y = Header("Comportamento", x, y); Card(x, y, w, 6 * r); y = Switch(30, "Nascondi quando \u00e8 coperta", "La barra lascia spazio alle finestre e torna dal bordo in basso", x, y, w, Config.Auto, () => { Config.Auto = !Config.Auto; Send(3, Config.Auto ? 1 : 0); }); Line(x, y, w);
         y = Switch(31, "Tasto Windows", "Apre il pannello delle app al posto del menu Start", x, y, w, Config.WinKey, () => { Config.WinKey = !Config.WinKey; Send(4, Config.WinKey ? 1 : 0); }); Line(x, y, w);
+        y = Switch(35, "Traduci mentre scrivi", "Windows+T: scrivi nella tua lingua, esce in un'altra", x, y, w, Config.Translate, () => { Config.Translate = !Config.Translate; Send(7, Config.Translate ? 1 : 0); }); Line(x, y, w);
         y = Switch(32, "Vetro in movimento", "Se lo spegni, la barra compare negli screenshot", x, y, w, Config.Capture, () => { Config.Capture = !Config.Capture; Send(5, Config.Capture ? 1 : 0); Live(Config.Capture); }); Line(x, y, w);
         y = Switch(34, "Ricorda le icone del desktop", "Se Windows le sposta al riavvio, le rimette al loro posto", x, y, w, Config.Desk, () => { Config.Desk = !Config.Desk; Send(6, Config.Desk ? 1 : 0); }); Line(x, y, w);
         y = Switch(33, "Avvia all'accensione", "Parte da sola quando accedi a Windows", x, y, w, auto, () => { Program.AutoStart = !auto; auto = Program.AutoStart; }) + App.Dip(16);

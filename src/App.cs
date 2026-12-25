@@ -12,7 +12,7 @@ static class Log {
 }
 
 static class Config {
-    public static double Icon = 34, Zoom = 1.4; public static bool Auto = true, Capture = true, WinKey = true, Desk = true; public static readonly List<string> Pins = new List<string>(); public static int OldAutoHide = -1; public static bool Fresh;
+    public static double Icon = 34, Zoom = 1.4; public static bool Auto = true, Capture = true, WinKey = true, Desk = true, Translate = true; public static string From = "", To = ""; public static int At; public static readonly List<string> Pins = new List<string>(); public static int OldAutoHide = -1; public static bool Fresh;
     static string F { get { return Path.Combine(Log.Dir, "liquiddock.ini"); } }
     public static void Load() {
         Pins.Clear(); Fresh = !File.Exists(F); if (Fresh) return; var ci = System.Globalization.CultureInfo.InvariantCulture; double d;
@@ -20,23 +20,25 @@ static class Config {
             int i = l.IndexOf('='); if (i < 1) continue; string k = l.Substring(0, i).Trim(), v = l.Substring(i + 1).Trim();
             if (k == "icone" && double.TryParse(v, System.Globalization.NumberStyles.Any, ci, out d)) Icon = Math.Max(24, Math.Min(96, d));
             else if (k == "ingrandimento" && double.TryParse(v, System.Globalization.NumberStyles.Any, ci, out d)) Zoom = Math.Max(1, Math.Min(2.2, d));
-            else if (k == "nascondi") Auto = v != "mai"; else if (k == "vetro_vivo") Capture = v != "0"; else if (k == "tasto_windows") WinKey = v != "0"; else if (k == "icone_desktop") Desk = v != "0";
+            else if (k == "nascondi") Auto = v != "mai"; else if (k == "vetro_vivo") Capture = v != "0"; else if (k == "tasto_windows") WinKey = v != "0"; else if (k == "icone_desktop") Desk = v != "0"; else if (k == "traduttore") Translate = v != "0"; else if (k == "traduci_da") From = v; else if (k == "traduci_in") To = v; else if (k == "traduci_posto") int.TryParse(v, out At);
             else if (k == "autohide_originale") int.TryParse(v, out OldAutoHide); else if (k == "pin" && v.Length > 0) Pins.Add(v);
         }
     }
     public static void Save() {
-        var ci = System.Globalization.CultureInfo.InvariantCulture; var o = new List<string> { "icone=" + Icon.ToString(ci), "ingrandimento=" + Zoom.ToString(ci), "nascondi=" + (Auto ? "auto" : "mai"), "vetro_vivo=" + (Capture ? 1 : 0), "tasto_windows=" + (WinKey ? 1 : 0), "icone_desktop=" + (Desk ? 1 : 0), "autohide_originale=" + OldAutoHide };
+        var ci = System.Globalization.CultureInfo.InvariantCulture; var o = new List<string> { "icone=" + Icon.ToString(ci), "ingrandimento=" + Zoom.ToString(ci), "nascondi=" + (Auto ? "auto" : "mai"), "vetro_vivo=" + (Capture ? 1 : 0), "tasto_windows=" + (WinKey ? 1 : 0), "icone_desktop=" + (Desk ? 1 : 0), "traduttore=" + (Translate ? 1 : 0), "traduci_da=" + From, "traduci_in=" + To, "traduci_posto=" + At, "autohide_originale=" + OldAutoHide };
         foreach (var p in Pins) o.Add("pin=" + p); try { string t = F + ".tmp"; File.WriteAllLines(t, o); if (File.Exists(F)) File.Replace(t, F, null); else File.Move(t, F); } catch (Exception e) { Log.Write(e); }
     }
+    // Il file lo scrive solo la barra: gli altri processi le mandano la modifica. Con la barra spenta si rilegge il file e si cambia solo la propria voce.
+    public static void Tell(int key, int value) { IntPtr b = N.FindWindowW("LiquidDock", null); if (b != IntPtr.Zero) { N.PostMessageW(b, App.WM_CONFIG, (IntPtr)key, (IntPtr)value); return; } string f = From, t = To; int at = At; Load(); From = f; To = t; At = at; Save(); }
 }
 
 abstract class Win {
-    static readonly Dictionary<IntPtr, Win> map = new Dictionary<IntPtr, Win>(); static readonly N.WndProc proc = Proc; static Win creating; static readonly HashSet<string> classes = new HashSet<string>();
+    [ThreadStatic] static Dictionary<IntPtr, Win> map; static readonly N.WndProc proc = Proc; [ThreadStatic] static Win creating; static readonly HashSet<string> classes = new HashSet<string>(); // ogni thread ha le sue finestre
     public IntPtr Hwnd; protected bool Doubles;
-    protected void Create(string cls, uint ex, uint style, int x, int y, int w, int h) {
-        IntPtr inst = N.GetModuleHandleW(null);
-        if (classes.Add(cls)) { var c = new WNDCLASS { style = 8, proc = proc, name = cls, inst = inst, icon = N.LoadIconW(inst, (IntPtr)32512), cursor = N.LoadCursorW(IntPtr.Zero, (IntPtr)32512) }; if (N.RegisterClassW(ref c) == 0) throw new System.ComponentModel.Win32Exception(); }
-        creating = this; Hwnd = N.CreateWindowExW(ex, cls, "", style, x, y, w, h, IntPtr.Zero, IntPtr.Zero, inst, IntPtr.Zero); creating = null; if (Hwnd == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+    protected void Create(string cls, uint ex, uint style, int x, int y, int w, int h, IntPtr parent = default(IntPtr)) {
+        IntPtr inst = N.GetModuleHandleW(null); if (map == null) map = new Dictionary<IntPtr, Win>();
+        lock (classes) if (classes.Add(cls)) { var c = new WNDCLASS { style = 8, proc = proc, name = cls, inst = inst, icon = N.LoadIconW(inst, (IntPtr)32512), cursor = N.LoadCursorW(IntPtr.Zero, (IntPtr)32512) }; if (N.RegisterClassW(ref c) == 0) throw new System.ComponentModel.Win32Exception(); }
+        creating = this; Hwnd = N.CreateWindowExW(ex, cls, "", style, x, y, w, h, parent, IntPtr.Zero, inst, IntPtr.Zero); creating = null; if (Hwnd == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
     }
     static IntPtr Proc(IntPtr h, uint m, IntPtr w, IntPtr l) {
         Win t; if (!map.TryGetValue(h, out t)) { if (creating == null) return N.DefWindowProcW(h, m, w, l); t = creating; t.Hwnd = h; map[h] = t; }
@@ -147,8 +149,8 @@ static class App {
     public static void Nudge() { N.SendInput(1, new INPUT64[1], Marshal.SizeOf(typeof(INPUT64))); }
     static readonly Dictionary<string, int> cnt = new Dictionary<string, int>(); static int cntT = Environment.TickCount;
     public static void Count(string k) { int v; cnt.TryGetValue(k, out v); cnt[k] = v + 1; if (Environment.TickCount - cntT > 2000) { cntT = Environment.TickCount; var b = new System.Text.StringBuilder("[prova] "); foreach (var p in cnt) b.Append(p.Key + "=" + p.Value + "  "); Log.Write(b); cnt.Clear(); } }
-    public static string Clip(IntPtr h) { // prima riga del testo copiato
-        if (!N.OpenClipboard(h)) return ""; try { IntPtr c = N.GetClipboardData(13); if (c == IntPtr.Zero) return ""; IntPtr p = N.GlobalLock(c); try { string s = Marshal.PtrToStringUni(p) ?? ""; int n = s.IndexOfAny(new[] { '\r', '\n' }); return n >= 0 ? s.Substring(0, n) : s; } finally { N.GlobalUnlock(c); } } finally { N.CloseClipboard(); }
+    public static string Clip(IntPtr h, bool whole = false) { // prima riga del testo copiato, o tutto
+        if (!N.OpenClipboard(h)) return ""; try { IntPtr c = N.GetClipboardData(13); if (c == IntPtr.Zero) return ""; IntPtr p = N.GlobalLock(c); try { string s = Marshal.PtrToStringUni(p) ?? ""; if (whole) return s; int n = s.IndexOfAny(new[] { '\r', '\n' }); return n >= 0 ? s.Substring(0, n) : s; } finally { N.GlobalUnlock(c); } } finally { N.CloseClipboard(); }
     }
     public static void Trim() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); N.SetProcessWorkingSetSize(N.GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1)); }
     public static void Sta(ThreadStart f) { var t = new Thread(() => { try { f(); } catch (Exception e) { Log.Write(e); } }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); }

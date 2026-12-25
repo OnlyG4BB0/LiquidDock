@@ -241,18 +241,18 @@ sealed class Launcher : Flyout {
 
 // Il tasto Windows premuto da solo apre il launcher; le combinazioni (Win+E, Win+L...) restano di Windows.
 static class WinKey {
-    static readonly IntPtr mark = (IntPtr)0x4C444F43; static readonly N.HookProc proc = Hook; static IntPtr hook, target; static uint tid, asked, lastWin; static bool held, combo; static volatile bool waiting; public static volatile bool On = true; // spento: il tasto torna a Windows, il volume resta gestito qui
+    static readonly IntPtr mark = (IntPtr)0x4C444F43; static readonly N.HookProc proc = Hook; static IntPtr hook, target; static uint tid, asked, lastWin; static bool held, combo; static volatile bool waiting; public static volatile bool On = true, T = true; // spento: il tasto torna a Windows, il volume resta gestito qui
     public static void Ack() { waiting = false; }
     public static void Rearm() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, IntPtr.Zero, IntPtr.Zero); } // Windows puo' togliere l'aggancio senza avvisare: si rinnova
     public static void Start(IntPtr notify) {
-        target = notify; var t = new Thread(() => { tid = N.GetCurrentThreadId(); hook = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (hook == IntPtr.Zero) { Log.Write("tasto Windows non intercettabile: " + Marshal.GetLastWin32Error()); return; } MSG m; while (N.GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) if (m.m == 0x113) { N.KillTimer(IntPtr.Zero, m.w); Replay(); } else if (m.m == App.WM_WINKEY) { if (m.w == (IntPtr)2) { until = 0; kept.Clear(); continue; } if (m.w == (IntPtr)3) { if (until == 0) kept.Clear(); until = (uint)Environment.TickCount + 2500 | 1; continue; } if (m.w != IntPtr.Zero) { Replay(); continue; } IntPtr n = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (n != IntPtr.Zero) { N.UnhookWindowsHookEx(hook); hook = n; } } N.UnhookWindowsHookEx(hook); }, 128 * 1024) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; t.Start();
+        target = notify; var t = new Thread(() => { tid = N.GetCurrentThreadId(); hook = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (hook == IntPtr.Zero) { Log.Write("tasto Windows non intercettabile: " + Marshal.GetLastWin32Error()); return; } MSG m; while (N.GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) if (m.m == 0x113) { N.KillTimer(IntPtr.Zero, m.w); Replay(); } else if (m.m == App.WM_WINKEY) { if (m.w == (IntPtr)2) { until = 0; kept.Clear(); continue; } if (m.w == (IntPtr)3 || m.w == (IntPtr)4) { goal = m.w == (IntPtr)4 ? "LiquidDockTraduci" : "LiquidDockLauncher"; if (until == 0) kept.Clear(); until = (uint)Environment.TickCount + 2500 | 1; continue; } if (m.w != IntPtr.Zero) { Replay(); continue; } IntPtr n = N.SetWindowsHookExW(13, proc, N.GetModuleHandleW(null), 0); if (n != IntPtr.Zero) { N.UnhookWindowsHookEx(hook); hook = n; } } N.UnhookWindowsHookEx(hook); }, 128 * 1024) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; t.Start();
     }
     public static void Stop() { if (tid != 0) N.PostThreadMessageW(tid, 0x12, IntPtr.Zero, IntPtr.Zero); }
     static IntPtr Hook(int c, IntPtr w, IntPtr l) {
         if (c >= 0) {
             var k = (KBHOOK)Marshal.PtrToStructure(l, typeof(KBHOOK)); bool up = (k.flags & 128) != 0;
             if (k.extra != mark) {
-                if (up && eaten.Remove(k.vk)) return (IntPtr)1; if (until != 0) { if ((int)(k.time - until) > 0) { until = 0; kept.Clear(); } else if (!up && Plain(k.vk) && !Down((int)k.vk)) { if (kept.Count < 60) kept.Add(k.vk | (k.scan & 0xFFFF) << 8 | (k.flags & 1) << 24 | (Down(0x10) ? 1u << 25 : 0) | (Down(0x11) ? 1u << 26 : 0) | (Down(0x12) ? 1u << 27 : 0)); eaten.Add(k.vk); return (IntPtr)1; } } if (!up) eaten.Remove(k.vk); // il rilascio di un tasto tenuto da parte non deve arrivare a nessuno, quello degli altri si'
+                if (up && eaten.Remove(k.vk)) return (IntPtr)1; if (!up && digit != 0 && digit == k.vk) return (IntPtr)1; if (until != 0) { if ((int)(k.time - until) > 0) { until = 0; kept.Clear(); } else if (!up && Plain(k.vk) && !Down((int)k.vk)) { if (kept.Count < 60) kept.Add(k.vk | (k.scan & 0xFFFF) << 8 | (k.flags & 1) << 24 | (Down(0x10) ? 1u << 25 : 0) | (Down(0x11) ? 1u << 26 : 0) | (Down(0x12) ? 1u << 27 : 0)); eaten.Add(k.vk); return (IntPtr)1; } } if (!up) eaten.Remove(k.vk); // il rilascio di un tasto tenuto da parte non deve arrivare a nessuno, quello degli altri si'
                 if (On && (k.vk == 0x5B || k.vk == 0x5C)) {
                     if (!up) { if (!held || !Down((int)k.vk) || k.time - lastWin > 1200) { held = true; digit = 0; combo = Down(0x10) || Down(0x11) || Down(0x12); } lastWin = k.time; } // il rilascio puo' andare perso (blocco schermo, UAC)
                     else {
@@ -260,11 +260,13 @@ static class WinKey {
                         bool stuck = waiting && k.time - asked > 700 || !N.IsWindow(target) || N.IsHungAppWindow(target); // se il Dock non risponde, il tasto torna a Windows
                         if (stuck) { until = 0; kept.Clear(); }
                         if (solo && !stuck) { // un tasto "vuoto" prima del rilascio impedisce a Windows di aprire il suo menu Start
-                            var i = new INPUT64[3]; i[0] = Key(0xE8, 0); i[1] = Key(0xE8, 2); i[2] = Key((ushort)k.vk, 3); if (N.SendInput(3, i, Marshal.SizeOf(typeof(INPUT64))) == 3) { if (!waiting) { waiting = true; asked = k.time; } if (until == 0 && !Dock.Open("LiquidDockLauncher")) { kept.Clear(); until = k.time + 2500 | 1; } N.PostMessageW(target, App.WM_WINKEY, IntPtr.Zero, IntPtr.Zero); return (IntPtr)1; }
+                            var i = new INPUT64[3]; i[0] = Key(0xE8, 0); i[1] = Key(0xE8, 2); i[2] = Key((ushort)k.vk, 3); if (N.SendInput(3, i, Marshal.SizeOf(typeof(INPUT64))) == 3) { if (!waiting) { waiting = true; asked = k.time; } if (until == 0 && !Dock.Open("LiquidDockLauncher")) { kept.Clear(); until = k.time + 2500 | 1; goal = "LiquidDockLauncher"; } N.PostMessageW(target, App.WM_WINKEY, IntPtr.Zero, IntPtr.Zero); return (IntPtr)1; }
                         }
                     }
                 } else if (On && held && k.vk >= 0x30 && k.vk <= 0x39 && (Down(0x5B) || Down(0x5C)) && !Down(0x12) && N.IsWindow(target) && !N.IsHungAppWindow(target)) { // Windows+numero: vale l'ordine di questa barra
                     if (!up && digit != k.vk) { if (!combo) Mute(); combo = true; digit = k.vk; N.PostMessageW(target, App.WM_WINKEY, (IntPtr)(k.vk == 0x30 ? 10 : (int)k.vk - 0x30), (IntPtr)((Down(0x10) ? 1 : 0) | (Down(0x11) ? 2 : 0))); } else if (up && digit == k.vk) digit = 0; else if (up) return N.CallNextHookEx(hook, c, w, l); return (IntPtr)1;
+                } else if (k.vk == 0x54 && (up ? digit == 0x54 : T && (Down(0x5B) || Down(0x5C)) && !Down(0x10) && !Down(0x11) && !Down(0x12)) && N.IsWindow(target) && !N.IsHungAppWindow(target)) { // Windows+T: il traduttore (la barra di Windows, che lo userebbe per se', e' nascosta)
+                    if (up) digit = 0; else if (digit != 0x54) { Mute(); combo = true; digit = 0x54; if (until == 0 && !Dock.Open("LiquidDockTraduci")) { kept.Clear(); until = k.time + 2500 | 1; goal = "LiquidDockTraduci"; } N.PostMessageW(target, App.WM_WINKEY, (IntPtr)11, IntPtr.Zero); } return (IntPtr)1;
                 } else if (k.vk >= 0xAD && k.vk <= 0xAF && N.IsWindow(target) && !N.IsHungAppWindow(target)) { if (!up) N.PostMessageW(target, App.WM_VOLKEY, (IntPtr)(int)k.vk, IntPtr.Zero); if (held) { if (!combo) Mute(); combo = true; } return (IntPtr)1; } // volume: lo gestisce il Dock e il riquadro di Windows non appare
                 else if (!up && held) combo = true;
             }
@@ -272,17 +274,17 @@ static class WinKey {
         return N.CallNextHookEx(hook, c, w, l);
     }
     // Il pannello ci mette qualche decimo ad aprirsi: i tasti premuti intanto si mettono da parte e glieli si rimanda appena e' davanti, altrimenti finirebbero nell'app di prima.
-    static readonly List<uint> kept = new List<uint>(); static readonly HashSet<uint> eaten = new HashSet<uint>(); static uint until;
+    static readonly List<uint> kept = new List<uint>(); static readonly HashSet<uint> eaten = new HashSet<uint>(); static uint until; static volatile string goal = "LiquidDockLauncher"; // il riquadro a cui sono destinati
     public static void Flush() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, (IntPtr)1, IntPtr.Zero); }
-    public static void Keep() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, (IntPtr)3, IntPtr.Zero); }
+    public static void Keep(bool translate = false) { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, (IntPtr)(translate ? 4 : 3), IntPtr.Zero); }
     public static void Cancel() { if (tid != 0) N.PostThreadMessageW(tid, App.WM_WINKEY, (IntPtr)2, IntPtr.Zero); } // il pannello non si apre: i tasti tornano a passare
     static bool Plain(uint v) { return !(v >= 0x10 && v <= 0x14 || v == 0x5B || v == 0x5C || v == 0x90 || v == 0x91 || v >= 0xA0 && v <= 0xB7) && !Down(0x5B) && !Down(0x5C) && (Down(0x11) ? v != 0x1B : !Down(0x12)); } // Alt+Tab, Alt+F4 e Ctrl+Esc restano di Windows
     static void Replay() {
-        if (until == 0) return; if (N.Cls(N.GetForegroundWindow()) != "LiquidDockLauncher") { if ((int)((uint)Environment.TickCount - until) < 0) N.SetTimer(IntPtr.Zero, IntPtr.Zero, 10, IntPtr.Zero); else { until = 0; kept.Clear(); } return; } // l'avviso arriva un attimo prima che il pannello sia davvero davanti
+        if (until == 0) return; if (N.Cls(N.GetForegroundWindow()) != goal) { if ((int)((uint)Environment.TickCount - until) < 0) N.SetTimer(IntPtr.Zero, IntPtr.Zero, 10, IntPtr.Zero); else { until = 0; kept.Clear(); } return; } // l'avviso arriva un attimo prima che il pannello sia davvero davanti
         until = 0; var l = new List<INPUT64>(); foreach (uint q in kept) { uint e = q >> 24 & 1; var d = Key((ushort)(q & 255), e); d.scan = (ushort)(q >> 8 & 0xFFFF); if (d.vk == 0xE7) { d.vk = 0; d.flags = e = 4; } var r = d; r.flags = e | 2; for (int i = 0; i < 3; i++) if ((q >> 25 + i & 1) != 0 && !Down(0x10 + i)) l.Add(Key((ushort)(0x10 + i), 0)); l.Add(d); l.Add(r); for (int i = 2; i >= 0; i--) if ((q >> 25 + i & 1) != 0 && !Down(0x10 + i)) l.Add(Key((ushort)(0x10 + i), 2)); } kept.Clear(); if (l.Count > 0) N.SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT64)));
     }
     public static void Esc() { N.SendInput(2, new[] { Key(0x1B, 0), Key(0x1B, 2) }, Marshal.SizeOf(typeof(INPUT64))); }
     static uint digit; static void Mute() { N.SendInput(2, new[] { Key(0xE8, 0), Key(0xE8, 2) }, Marshal.SizeOf(typeof(INPUT64))); } // un tasto "vuoto": Windows vede una combinazione e al rilascio non apre Start
     static bool Down(int k) { return N.GetAsyncKeyState(k) < 0; }
-    static INPUT64 Key(ushort vk, uint f) { return new INPUT64 { type = 1, vk = vk, flags = f, extra = mark }; }
+    public static INPUT64 Key(ushort vk, uint f) { return new INPUT64 { type = 1, vk = vk, flags = f, extra = mark }; }
 }
