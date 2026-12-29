@@ -7,11 +7,11 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("LiquidDock")]
 [assembly: System.Reflection.AssemblyProduct("LiquidDock")]
-[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.1.0")]
 
 static class Program {
-    public const string VERSION = "1.4";
+    public const string VERSION = "1.4.1";
     const string RUN = @"Software\Microsoft\Windows\CurrentVersion\Run", NAME = "LiquidDock"; static Dock dock;
 
     [STAThread] static int Main(string[] a) {
