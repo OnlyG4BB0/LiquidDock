@@ -87,10 +87,17 @@ sealed class Dock : GlassWindow {
     }
 
     // --- Disegno -----------------------------------------------------------------
+    // Dietro il vetro si muove qualcosa ma la barra e' ferma: si ridisegna solo la striscia toccata, non tutta la barra decine di volte al secondo.
+    Tint tint; int reach; bool strip;
+    public override bool Retouch() {
+        if (Cv == null || slide > 0 || Math.Abs(Zoom - 1) > .0012) return false; int l, r; Bd.Seen(out l, out r); if (Tint.Make(App.Dark, Bd.Luma, .92).A != tint.A) return false; if (r <= l) return true;
+        l = Math.Max(0, l - X - reach); r = Math.Min(W, r - X + reach); if (r <= l) return true; if (r - l > W * 3 / 4) return false;
+        strip = true; Cv.X0 = l; Cv.X1 = r; try { Cv.Clear(); Paint(); N.GdiFlush(); } finally { strip = false; Cv.X0 = 0; Cv.X1 = Cv.W; } if (!App.Offscreen) Push(l, r); return true;
+    }
     protected override void Paint() {
-        Layout(); double off = slide * (pillH + bottom + App.Dip(10)); int py = (int)Math.Round(H - bottom - pillH + off), pl = (int)Math.Round(pillL), pw = (int)Math.Round(pillW), ph = (int)pillH; if (py >= H) return; uint ink = App.Ink;
+        Layout(); double off = slide * (pillH + bottom + App.Dip(10)); int py = (int)Math.Round(H - bottom - pillH + off), pl = (int)Math.Round(pillL), pw = (int)Math.Round(pillW), ph = (int)pillH; if (py >= H) return; uint ink = App.Ink; if (!strip) tint = Tint.Make(App.Dark, Bd.Luma, .92);
         Draw.Shadow(Cv, pl, py, pw, ph, ph / 2.0, App.Dip(24), App.Dip(4), .36);
-        var shape = Shape.Get(ph / 2.0, Math.Min(ph * .30, App.Dip(19)), Math.Min(ph * .40, App.Dip(26)), Math.Max(1.1, App.Scale), (ph + 1) / 2); Draw.Glass(Cv, pl, py, pw, ph, shape, Bd, X + pl, Y + py, Tint.Make(App.Dark, Bd.Luma, .92), 1);
+        var shape = Shape.Get(ph / 2.0, Math.Min(ph * .30, App.Dip(19)), Math.Min(ph * .40, App.Dip(26)), Math.Max(1.1, App.Scale), (ph + 1) / 2); Draw.Glass(Cv, pl, py, pw, ph, shape, Bd, X + pl, Y + py, tint, 1); reach = shape.Reach;
         double floor = py + pillH - U(11);
         foreach (var i in all) if (i.K == Kind.Sep) Draw.Round(Cv, Math.Round(i.X + i.W / 2), py + pillH * .24, Math.Max(1, App.Dip(1)), pillH * .52, 0, ink, .22 * Math.Min(1, i.Life)); else if (i.Lift.X <= .01) One(i, py, floor, ink);
         foreach (var i in all) if (i.K != Kind.Sep && i.Lift.X > .01) One(i, py, floor, ink); // quella che si sta trascinando sta sopra le altre

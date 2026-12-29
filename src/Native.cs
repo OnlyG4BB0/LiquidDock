@@ -6,6 +6,7 @@ using System.Text;
 [StructLayout(LayoutKind.Sequential)] struct SIZE { public int w, h; public SIZE(int a, int b) { w = a; h = b; } }
 [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
 [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public POINT p; }
+[StructLayout(LayoutKind.Sequential)] unsafe struct LAYERED { public int cb; public IntPtr dst; public POINT* to; public SIZE* size; public IntPtr src; public POINT* from; public uint key; public BLEND* blend; public uint flags; public RECT* dirty; }
 [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BLEND { public byte op, flags, alpha, fmt; }
 [StructLayout(LayoutKind.Sequential)] struct BMI { public int sz, w, h; public short planes, bpp; public int comp, img, xp, yp, used, imp, c0; }
 [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int type, w, h, stride; public short planes, bpp; public IntPtr bits; }
@@ -62,6 +63,7 @@ static class N {
     [DllImport(U)] public static extern IntPtr DispatchMessageW(ref MSG m);
     [DllImport(U)] public static extern void PostQuitMessage(int c);
     [DllImport(U, SetLastError = true)] public static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
+    [DllImport(U)] public static extern bool UpdateLayeredWindowIndirect(IntPtr h, ref LAYERED u);
     [DllImport(U)] public static extern bool UpdateLayeredWindow(IntPtr h, IntPtr d, ref POINT p, ref SIZE s, IntPtr sd, ref POINT sp, uint k, ref BLEND b, uint f);
     [DllImport(U)] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);
     [DllImport(U)] public static extern IntPtr GetDC(IntPtr h);

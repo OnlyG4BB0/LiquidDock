@@ -49,7 +49,7 @@ abstract class Win {
 }
 
 abstract class GlassWindow : Win {
-    public int X, Y, W, H; public Dib Cv; public readonly Backdrop Bd = new Backdrop(); public bool Visible, Dirty; public double Fade = 1, Zoom = 1, PivX, PivY; protected bool Activates, AppWindow; // AppWindow: finestra normale, con la sua icona nella barra
+    public int X, Y, W, H; public Dib Cv; public readonly Backdrop Bd = new Backdrop(); public bool Visible, Dirty, Moved; public double Fade = 1, Zoom = 1, PivX, PivY; protected bool Activates, AppWindow; // AppWindow: finestra normale, con la sua icona nella barra
     public readonly Anims An = new Anims(); Dib fx;
     protected void Make(string cls, bool activates) {
         Activates = activates; if (App.Offscreen) return;
@@ -70,7 +70,8 @@ abstract class GlassWindow : Win {
     public virtual void Drop() { Bd.Free(); if (Cv != null) Cv.Dispose(); Cv = null; if (fx != null) fx.Dispose(); fx = null; W = H = 0; }
     protected abstract void Paint();
     public virtual bool Animate(double dt) { return false; } // true = si muove ancora; chi cambia il contenuto mette anche Dirty
-    public void Render() { Cv.Clear(); Paint(); N.GdiFlush(); }
+    public void Render() { int l, r; Bd.Seen(out l, out r); Cv.Clear(); Paint(); N.GdiFlush(); }
+    public virtual bool Retouch() { return false; } // e' cambiato solo lo sfondo: chi sa ridisegnare soltanto la parte toccata lo fa e risponde true
     public void Present() { if (Cv == null) return; Render(); Push(); }
     // Manda sullo schermo cio' che e' gia' disegnato: durante aperture e chiusure cambiano solo scala e trasparenza, quindi costa pochissimo.
     public void Push() {
@@ -78,7 +79,11 @@ abstract class GlassWindow : Win {
         var p = new POINT(X, Y); var s = new SIZE(W, H); var z = new POINT(); var b = new BLEND { alpha = (byte)(255 * Math.Max(0, Math.Min(1, Fade))), fmt = 1 };
         IntPtr scr = N.GetDC(IntPtr.Zero); N.UpdateLayeredWindow(Hwnd, scr, ref p, ref s, src.Dc, ref z, 0, ref b, 2); N.ReleaseDC(IntPtr.Zero, scr);
     }
-    protected override IntPtr On(uint m, IntPtr w, IntPtr l) { if (App.Test && m == 0x8014 && Cv != null && Visible) { Program.Dump(this); return (IntPtr)1; } if (m == App.WM_BACKDROP) { Dirty = true; return IntPtr.Zero; } return base.On(m, w, l); }
+    protected unsafe void Push(int l, int r) { // solo le colonne da l a r
+        var z = new POINT(); var s = new SIZE(W, H); var b = new BLEND { alpha = (byte)(255 * Math.Max(0, Math.Min(1, Fade))), fmt = 1 }; var d = new RECT { l = l, r = r, b = H };
+        var u = new LAYERED { cb = sizeof(LAYERED), size = &s, src = Cv.Dc, from = &z, blend = &b, flags = 2, dirty = &d }; if (!N.UpdateLayeredWindowIndirect(Hwnd, ref u)) Push();
+    }
+    protected override IntPtr On(uint m, IntPtr w, IntPtr l) { if (App.Test && m == 0x8014 && Cv != null && Visible) { Program.Dump(this); return (IntPtr)1; } if (m == App.WM_BACKDROP) { Moved = true; return IntPtr.Zero; } return base.On(m, w, l); }
 }
 
 // Pannello che si apre sopra il Dock e si chiude cliccando altrove o con Esc.
@@ -173,7 +178,7 @@ static class App {
             long now = Stopwatch.GetTimestamp(); double dt = anim ? Math.Min(.05, (now - last) / (double)Stopwatch.Frequency) : .008; last = now; if (Test) Meter(anim, now); anim = false;
             for (int i = 0; i < All.Count; i++) {
                 var w = All[i]; if (!w.Visible) continue;
-                try { bool mv = w.Animate(dt); if (mv) { anim = true; if (Test) Mark = w.GetType().Name; } if (!w.Visible) continue; if (w.Dirty) { w.Dirty = false; w.Present(); if (w.An.Busy) anim = true; } else if (mv) w.Push(); } catch (Exception e) { Log.Write(e); w.Dirty = false; }
+                try { bool mv = w.Animate(dt); if (mv) { anim = true; if (Test) Mark = w.GetType().Name; } if (!w.Visible) continue; if (w.Dirty || w.Moved) { bool only = !w.Dirty && !mv; w.Dirty = w.Moved = false; if (!only || !w.Retouch()) w.Present(); if (w.An.Busy) anim = true; } else if (mv) w.Push(); } catch (Exception e) { Log.Write(e); w.Dirty = false; }
             }
             if (anim) { Quiet(70); if (Test) work.Add((Stopwatch.GetTimestamp() - now) * 1000.0 / Stopwatch.Frequency); N.DwmFlush(); } else N.WaitMessage();
         }

@@ -6,14 +6,15 @@ using System.Threading;
 sealed unsafe class Dib : IDisposable {
     public readonly int W, H; public readonly uint* P; public readonly IntPtr Dc; IntPtr bmp, old;
     public int T, B, L, R; // ritaglio: righe per tutto, colonne solo per il testo
+    public int X0, X1; // striscia di colonne da ridisegnare, vale per tutto
     public Dib(int w, int h) {
-        W = Math.Max(1, w); H = Math.Max(1, h); B = H; R = W;
+        W = Math.Max(1, w); H = Math.Max(1, h); B = H; R = X1 = W;
         var b = new BMI { sz = 40, w = W, h = -H, planes = 1, bpp = 32 };
         IntPtr bits; Dc = N.CreateCompatibleDC(IntPtr.Zero); bmp = N.CreateDIBSection(Dc, ref b, 0, out bits, IntPtr.Zero, 0);
         if (bmp == IntPtr.Zero) { N.DeleteDC(Dc); throw new OutOfMemoryException("superficie " + W + "x" + H); }
         old = N.SelectObject(Dc, bmp); P = (uint*)bits;
     }
-    public void Clear() { N.GdiFlush(); N.Zero(P, (IntPtr)((long)W * H * 4)); }
+    public void Clear() { N.GdiFlush(); if (X0 == 0 && X1 == W) N.Zero(P, (IntPtr)((long)W * H * 4)); else for (int y = 0; y < H; y++) N.Zero(P + y * W + X0, (IntPtr)((X1 - X0) * 4L)); }
     public void Dispose() { if (bmp == IntPtr.Zero) return; N.SelectObject(Dc, old); N.DeleteObject(bmp); N.DeleteDC(Dc); bmp = IntPtr.Zero; }
 }
 
@@ -30,7 +31,7 @@ struct Tint {
 
 // Angolo del vetro: per ogni pixel dice dove "guarda" (rifrazione), quanto e' coperto e quanta luce prende il bordo.
 sealed class Shape {
-    public int C; public short[] Dx, Dy; public byte[] A, E1, E2;
+    public int C, Reach; public short[] Dx, Dy; public byte[] A, E1, E2; // Reach: fin dove "guarda" di lato, in pixel
     static readonly Dictionary<long, Shape> cache = new Dictionary<long, Shape>();
     public static Shape Get(double r, double bevel, double depth, double rim, int maxC) {
         long key = ((long)(r * 4) << 40) ^ ((long)(bevel * 4) << 26) ^ ((long)(depth * 4) << 12) ^ maxC;
@@ -50,7 +51,7 @@ sealed class Shape {
                 double th = Math.Atan(slope), tt = Math.Asin(Math.Sin(th) / 1.5);
                 k = Math.Tan(th - tt) * depth * (hgt + .35);
             }
-            s.Dx[i] = (short)Math.Round(-nx * k * 128); s.Dy[i] = (short)Math.Round(-ny * k * 128);
+            s.Reach = Math.Max(s.Reach, (int)Math.Abs(nx * k * 1.07) + 4); s.Dx[i] = (short)Math.Round(-nx * k * 128); s.Dy[i] = (short)Math.Round(-ny * k * 128);
             double e = Math.Max(0, Math.Min(1, 1 - (d - .3) / rim)), v1 = Math.Abs(nx * .5 + ny * .866), v2 = Math.Abs(-nx * .5 + ny * .866), g = (1 - t) * (1 - t);
             s.E1[i] = (byte)(Math.Min(1, e * (.14 + .56 * v1 * v1) + .10 * g * v1) * 255);
             s.E2[i] = (byte)(Math.Min(1, e * (.14 + .40 * v2 * v2) + .07 * g * v2) * 255);
@@ -69,7 +70,10 @@ sealed unsafe class Backdrop {
     public float Mean; public int Stamp, X, Y, W, H; public uint[] Front = new uint[1];
     public readonly object Lock = new object(); readonly object grab = new object();
     int rx, ry, rw, rh; uint[] back = new uint[1], tmp = new uint[1]; Dib cap; ulong hash; int blur = 2; bool force = true;
-    public IntPtr Notify;
+    public IntPtr Notify; public int DL = int.MaxValue, DR = int.MinValue; bool shading; // DL-DR: colonne dello schermo cambiate e non ancora ridisegnate
+    public void Seen(out int l, out int r) { lock (Lock) { l = DL; r = DR; DL = int.MaxValue; DR = int.MinValue; } }
+    // Il velo segue la luce dello sfondo, ma non insegue le oscillazioni che non si vedono.
+    bool Shade() { float df = Math.Abs(Mean - Luma); if (df < (shading ? .004f : .02f)) { shading = false; return false; } shading = true; Luma += (Mean - Luma) * .2f; Stamp++; return true; }
 
     // La richiesta ha un lucchetto suo: il thread dell'interfaccia non aspetta mai una cattura in corso.
     readonly object req = new object(); int nx, ny, nw, nh, nb = 2;
@@ -92,7 +96,7 @@ sealed unsafe class Backdrop {
     bool Process() {
         int n = rw * rh; ulong h = 1469598103934665603; uint* s = cap.P;
         for (int i = 0; i < n; i += 7) h = (h ^ (s[i] & 0xFFFFFF)) * 1099511628211;
-        if (h == hash && !force) { float df = Mean - Luma; if (Math.Abs(df) < .004f) return false; Luma += df * .2f; Stamp++; return true; } hash = h; force = false;
+        if (h == hash && !force) return Shade(); hash = h; bool all = force; force = false;
         int w = (rw + 1) / 2, hh = (rh + 1) / 2, m = w * hh;
         if (back.Length != m) back = new uint[m]; if (tmp.Length != m) tmp = new uint[m];
         long lum = 0;
@@ -106,9 +110,15 @@ sealed unsafe class Backdrop {
             }
         }
         if (blur > 0) fixed (uint* p = back, q = tmp) { for (int k = 0; k < 2; k++) { BoxH(p, q, w, hh, blur); BoxV(q, p, w, hh, blur); } }
-        lock (Lock) { bool first = W == 0; Stamp++; var f = Front; Front = back; back = f; X = rx; Y = ry; W = w; H = hh; Mean = (float)(lum / (double)m / 65280.0); Luma = first ? Mean : Luma * .8f + .2f * Mean; }
+        float mean = (float)(lum / (double)m / 65280.0);
+        if (all || W != w || H != hh) { lock (Lock) { bool first = W == 0; Stamp++; var f = Front; Front = back; back = f; X = rx; Y = ry; W = w; H = hh; Mean = mean; Luma = first ? Mean : Luma * .8f + .2f * Mean; DL = rx; DR = rx + rw; } return true; }
+        // Uno sfondo animato cambia di continuo ma spesso di un niente: si aggiornano solo le colonne dove la differenza si vede. Il resto si confronta sempre con cio' che e' disegnato, cosi' non resta indietro.
+        int lo = w, hi = -1; fixed (uint* p = back, q = Front) for (int y = 0; y < hh; y++) { uint* a = p + y * w, b = q + y * w; int x = 0; while (x < lo && !Far(a[x], b[x])) x++; if (x < lo) lo = x; x = w - 1; while (x > hi && !Far(a[x], b[x])) x--; if (x > hi) hi = x; }
+        Mean = mean; bool shade = Shade(); if (hi < 0) return shade;
+        lock (Lock) { Stamp++; for (int y = 0; y < hh; y++) Array.Copy(back, y * w + lo, Front, y * w + lo, hi - lo + 1); DL = Math.Min(DL, rx + lo * 2); DR = Math.Max(DR, rx + hi * 2 + 2); }
         return true;
     }
+    static bool Far(uint a, uint b) { if (a == b) return false; int r = (int)(a >> 16 & 255) - (int)(b >> 16 & 255), g = (int)(a >> 8 & 255) - (int)(b >> 8 & 255), l = (int)(a & 255) - (int)(b & 255); return r > 2 || r < -2 || g > 2 || g < -2 || l > 2 || l < -2; }
     static void BoxH(uint* s, uint* d, int w, int h, int r) {
         uint n = (uint)(2 * r + 1), mul = 65536 / n;
         for (int y = 0; y < h; y++, s += w, d += w) {
@@ -168,8 +178,7 @@ static unsafe class Draw {
         if (w < 4 || h < 4) return; int op = (int)(opacity * 256); if (op <= 0) return; int C = s.C;
         lock (bd.Lock) {
             bool has = bd.W > 1 && bd.Front.Length >= bd.W * bd.H; int bw = bd.W, bh = bd.H;
-            var front = bd.Front; Par.Rows(Math.Max(0, -py), Math.Min(h, cv.H - py), (long)w * h, (ya, yb) => { fixed (uint* src = front) fixed (short* DX = s.Dx, DY = s.Dy) fixed (byte* AA = s.A, E1 = s.E1, E2 = s.E2) {
-                int x0 = Math.Max(0, -px), x1 = Math.Min(w, cv.W - px);
+            var front = bd.Front; int x0 = Math.Max(0, cv.X0 - px), x1 = Math.Min(w, cv.X1 - px); if (x1 <= x0) return; Par.Rows(Math.Max(0, -py), Math.Min(h, cv.H - py), (long)(x1 - x0) * h, (ya, yb) => { fixed (uint* src = front) fixed (short* DX = s.Dx, DY = s.Dy) fixed (byte* AA = s.A, E1 = s.E1, E2 = s.E2) {
                 for (int y = ya; y < yb; y++) {
                     int yy = h - 1 - y; bool fy = y > yy; int ty = Math.Min(fy ? yy : y, C - 1), row = ty * C; uint* d = cv.P + (py + y) * cv.W + px;
                     int sheen = t.Sheen * Math.Max(0, h - 2 * y) / h, bv = (oy + y - bd.Y) * 128 - 64;
@@ -205,20 +214,22 @@ static unsafe class Draw {
         int top = py + drop; r = Math.Min(r, Math.Min(w, h) / 2.0);
         for (int y = Math.Max(0, top - spread); y < Math.Min(cv.H, top + h + spread); y++) {
             double cy = y + .5 < top + r ? top + r - y - .5 : y + .5 > top + h - r ? y + .5 - (top + h - r) : 0; uint* d = cv.P + y * cv.W;
-            for (int x = Math.Max(0, px - spread); x < Math.Min(cv.W, px + w + spread); x++) {
+            for (int x = Math.Max(cv.X0, px - spread), xe = Math.Min(cv.X1, px + w + spread); x < xe; x++) {
                 double cx = x + .5 < px + r ? px + r - x - .5 : x + .5 > px + w - r ? x + .5 - (px + w - r) : 0, ds;
                 if (cx == 0) { ds = cy - r; if (cy == 0) { x = Math.Max(x, (int)(px + w - r) - 1); continue; } } else ds = cy == 0 ? cx - r : Math.Sqrt(cx * cx + cy * cy) - r;
-                int k = ds <= 0 ? 0 : (int)(ds * 4); if (k < fall.Length && fall[k] > 0) Put(d + x, 0, 0, 0, fall[k]);
+                int k = ds <= 0 ? 0 : (int)(ds * 4), a = k < fall.Length ? fall[k] : 0;
+                if (cx == 0) { int e = Math.Min(xe, (int)Math.Floor(px + w - r - .5) + 1); if (e > x) { if (a > 0) Fill(d + x, e - x, 0, 0, 0, a); x = e - 1; continue; } } // tratto dritto: tutto uguale
+                if (a > 0) Put(d + x, 0, 0, 0, a);
             }
         }
     }
 
     public static void Round(Dib cv, double px, double py, double w, double h, double r, uint rgb, double alpha) {
         if (alpha <= 0 || w <= 0 || h <= 0) return; r = Math.Min(r, Math.Min(w, h) / 2); int R = (int)(rgb >> 16 & 255), G = (int)(rgb >> 8 & 255), B = (int)(rgb & 255); int A = (int)(Math.Min(1, alpha) * 255);
-        int y1 = Math.Min(cv.B, (int)Math.Ceiling(py + h)), x1 = Math.Min(cv.W, (int)Math.Ceiling(px + w));
+        int y1 = Math.Min(cv.B, (int)Math.Ceiling(py + h)), x1 = Math.Min(cv.X1, (int)Math.Ceiling(px + w));
         for (int y = Math.Max(cv.T, (int)Math.Floor(py)); y < y1; y++) {
             double fy = y + .5 - py, cy = fy < r ? r - fy : fy > h - r ? fy - (h - r) : 0; uint* d = cv.P + y * cv.W;
-            int xs = Math.Max(0, (int)Math.Floor(px)), a0 = x1, a1 = x1; // tratto pieno della riga
+            int xs = Math.Max(cv.X0, (int)Math.Floor(px)), a0 = x1, a1 = x1; // tratto pieno della riga
             if (fy >= .5 && h - fy >= .5) { double inset = cy == 0 ? .5 : r - .5 > cy ? r - Math.Sqrt((r - .5) * (r - .5) - cy * cy) : w; a0 = Math.Max(xs, Math.Min(x1, (int)Math.Ceiling(px + inset + .5))); a1 = Math.Max(a0, Math.Min(x1, (int)Math.Floor(px + w - inset - .5))); }
             for (int x = xs; x < x1; x++) {
                 if (x == a0 && a1 > a0) { Fill(d + a0, a1 - a0, R, G, B, A); x = a1 - 1; continue; }
@@ -234,14 +245,14 @@ static unsafe class Draw {
     }
 
     public static void Split(Dib cv, double px, double py, double w, double h, double r, double at, uint c1, double a1, uint c2, double a2) {
-        r = Math.Min(r, h / 2); for (int y = Math.Max(cv.T, (int)Math.Floor(py)); y < Math.Min(cv.B, (int)Math.Ceiling(py + h)); y++) for (int x = Math.Max(0, (int)Math.Floor(px)); x < Math.Min(cv.W, (int)Math.Ceiling(px + w)); x++) {
+        r = Math.Min(r, h / 2); for (int y = Math.Max(cv.T, (int)Math.Floor(py)); y < Math.Min(cv.B, (int)Math.Ceiling(py + h)); y++) for (int x = Math.Max(cv.X0, (int)Math.Floor(px)); x < Math.Min(cv.X1, (int)Math.Ceiling(px + w)); x++) {
             int hit = 0, left = 0; for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) { double fx = x + (i + .5) / 4 - px, fy = y + (j + .5) / 4 - py; if (fx < 0 || fy < 0 || fx > w || fy > h) continue; double cx = Math.Max(r, Math.Min(w - r, fx)), cy = Math.Max(r, Math.Min(h - r, fy)), dx = fx - cx, dy = fy - cy; if (dx * dx + dy * dy > r * r) continue; hit++; if (fx < at) left++; }
             if (left > 0) Put(cv.P + y * cv.W + x, (int)(c1 >> 16 & 255), (int)(c1 >> 8 & 255), (int)(c1 & 255), (int)(255 * a1 * left / 16)); if (hit > left) Put(cv.P + y * cv.W + x, (int)(c2 >> 16 & 255), (int)(c2 >> 8 & 255), (int)(c2 & 255), (int)(255 * a2 * (hit - left) / 16));
         }
     }
     public static void Text(Dib cv, Glyph g, int px, int py, uint rgb, double alpha) {
         if (g == null || alpha <= 0) return; int R = (int)(rgb >> 16 & 255), G = (int)(rgb >> 8 & 255), B = (int)(rgb & 255), A = (int)(Math.Min(1, alpha) * 256);
-        for (int y = Math.Max(0, cv.T - py); y < g.H && py + y < cv.B; y++) { uint* d = cv.P + (py + y) * cv.W; int o = y * g.W; for (int x = Math.Max(0, cv.L - px); x < g.W && px + x < cv.R; x++) { int a = g.A[o + x]; if (a != 0) Put(d + px + x, R, G, B, a * A >> 8); } }
+        for (int y = Math.Max(0, cv.T - py); y < g.H && py + y < cv.B; y++) { uint* d = cv.P + (py + y) * cv.W; int o = y * g.W; for (int x = Math.Max(0, Math.Max(cv.L, cv.X0) - px), xe = Math.Min(g.W, Math.Min(cv.R, cv.X1) - px); x < xe; x++) { int a = g.A[o + x]; if (a != 0) Put(d + px + x, R, G, B, a * A >> 8); } }
     }
 
     // Immagine quadrata premoltiplicata, con ridimensionamento e luminosita'.
@@ -253,7 +264,7 @@ static unsafe class Draw {
         int y0 = (int)Math.Floor(py), x0 = (int)Math.Floor(px), n = (int)Math.Ceiling(size) + 1;
         fixed (uint* p = src) for (int y = Math.Max(cv.T, y0); y < Math.Min(cv.B, y0 + n); y++) {
             int v = (int)(((y + .5 - py) * st - .5) * 256); if (v < -200 || v > (S << 8) - 56) continue; uint* d = cv.P + y * cv.W;
-            for (int x = Math.Max(0, x0); x < Math.Min(cv.W, x0 + n); x++) {
+            for (int x = Math.Max(cv.X0, x0); x < Math.Min(cv.X1, x0 + n); x++) {
                 int u = (int)(((x + .5 - px) * st - .5) * 256); if (u < -200 || u > (S << 8) - 56) continue;
                 uint c = Bil4(p, S, u, v); uint a = c >> 24; if (a == 0) continue;
                 uint r = (c >> 16 & 255), g = (c >> 8 & 255), b = c & 255;
@@ -266,8 +277,8 @@ static unsafe class Draw {
     }
     static void Copy(Dib cv, uint[] src, int S, int px, int py, uint A, uint D) {
         fixed (uint* p = src) for (int y = Math.Max(0, cv.T - py); y < S && py + y < cv.B; y++) {
-            uint* s = p + y * S; uint* d = cv.P + (py + y) * cv.W + px; int x1 = Math.Min(S, cv.W - px);
-            for (int x = Math.Max(0, -px); x < x1; x++) {
+            uint* s = p + y * S; uint* d = cv.P + (py + y) * cv.W + px; int x1 = Math.Min(S, cv.X1 - px);
+            for (int x = Math.Max(0, cv.X0 - px); x < x1; x++) {
                 uint c = s[x], a = c >> 24; if (a == 0) continue; if (D != 256) c = c & 0xFF000000 | ((c & 0xFF00FF) * D >> 8 & 0xFF00FF) | ((c >> 8 & 0xFF) * D >> 8) << 8; if (A < 256) { c = ((c & 0xFF00FF) * A >> 8 & 0xFF00FF) | ((c >> 8 & 0xFF00FF) * A & 0xFF00FF00); a = c >> 24; }
                 if (a == 255) { d[x] = c; continue; } uint k = 256 - a - (a >> 7), o = d[x]; d[x] = ((((o >> 8) & 0xFF00FF) * k & 0xFF00FF00) | (((o & 0xFF00FF) * k >> 8) & 0xFF00FF)) + c;
             }
