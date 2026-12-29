@@ -70,8 +70,9 @@ sealed unsafe class Backdrop {
     public float Mean; public int Stamp, X, Y, W, H; public uint[] Front = new uint[1];
     public readonly object Lock = new object(); readonly object grab = new object();
     int rx, ry, rw, rh; uint[] back = new uint[1], tmp = new uint[1]; Dib cap; ulong hash; int blur = 2; bool force = true;
-    public IntPtr Notify; public int DL = int.MaxValue, DR = int.MinValue; bool shading; // DL-DR: colonne dello schermo cambiate e non ancora ridisegnate
-    public void Seen(out int l, out int r) { lock (Lock) { l = DL; r = DR; DL = int.MaxValue; DR = int.MinValue; } }
+    public IntPtr Notify; public const int BLOCK = 16; bool[] moved = new bool[1]; bool shading; // moved: gruppi di colonne cambiate e non ancora ridisegnate
+    // Consegna i gruppi cambiati (larghi 2 * BLOCK pixel dello schermo) e riparte da zero. Risponde quanti sono.
+    public int Seen(ref bool[] to) { lock (Lock) { if (to == null || to.Length != moved.Length) to = new bool[moved.Length]; int n = 0; for (int i = 0; i < moved.Length; i++) { if (to[i] = moved[i]) n++; moved[i] = false; } return n; } }
     // Il velo segue la luce dello sfondo, ma non insegue le oscillazioni che non si vedono.
     bool Shade() { float df = Math.Abs(Mean - Luma); if (df < (shading ? .004f : .02f)) { shading = false; return false; } shading = true; Luma += (Mean - Luma) * .2f; Stamp++; return true; }
 
@@ -111,12 +112,14 @@ sealed unsafe class Backdrop {
         }
         if (blur > 0) fixed (uint* p = back, q = tmp) { for (int k = 0; k < 2; k++) { BoxH(p, q, w, hh, blur); BoxV(q, p, w, hh, blur); } }
         float mean = (float)(lum / (double)m / 65280.0);
-        if (all || W != w || H != hh) { lock (Lock) { bool first = W == 0; Stamp++; var f = Front; Front = back; back = f; X = rx; Y = ry; W = w; H = hh; Mean = mean; Luma = first ? Mean : Luma * .8f + .2f * Mean; DL = rx; DR = rx + rw; } return true; }
+        if (all || W != w || H != hh) { lock (Lock) { bool first = W == 0; Stamp++; var f = Front; Front = back; back = f; X = rx; Y = ry; W = w; H = hh; Mean = mean; Luma = first ? Mean : Luma * .8f + .2f * Mean; int g = (w + BLOCK - 1) / BLOCK; if (moved.Length != g) moved = new bool[g]; for (int i = 0; i < g; i++) moved[i] = true; } return true; }
         // Uno sfondo animato cambia di continuo ma spesso di un niente: si aggiornano solo le colonne dove la differenza si vede. Il resto si confronta sempre con cio' che e' disegnato, cosi' non resta indietro.
-        int lo = w, hi = -1; fixed (uint* p = back, q = Front) for (int y = 0; y < hh; y++) { uint* a = p + y * w, b = q + y * w; int x = 0; while (x < lo && !Far(a[x], b[x])) x++; if (x < lo) lo = x; x = w - 1; while (x > hi && !Far(a[x], b[x])) x--; if (x > hi) hi = x; }
-        Mean = mean; bool shade = Shade(); if (hi < 0) return shade;
-        lock (Lock) { Stamp++; for (int y = 0; y < hh; y++) Array.Copy(back, y * w + lo, Front, y * w + lo, hi - lo + 1); DL = Math.Min(DL, rx + lo * 2); DR = Math.Max(DR, rx + hi * 2 + 2); }
-        return true;
+        Mean = mean; bool any = Shade();
+        fixed (uint* p = back, q = Front) for (int x = 0; x < w; x += BLOCK) {
+            int e = Math.Min(w, x + BLOCK); bool far = false; for (int y = 0; y < hh && !far; y++) { uint* a = p + y * w, b = q + y * w; for (int i = x; i < e; i++) if (Far(a[i], b[i])) { far = true; break; } } if (!far) continue;
+            lock (Lock) { if (!any) Stamp++; any = true; moved[x / BLOCK] = true; for (int y = 0; y < hh; y++) for (int i = x; i < e; i++) q[y * w + i] = p[y * w + i]; }
+        }
+        return any;
     }
     static bool Far(uint a, uint b) { if (a == b) return false; int r = (int)(a >> 16 & 255) - (int)(b >> 16 & 255), g = (int)(a >> 8 & 255) - (int)(b >> 8 & 255), l = (int)(a & 255) - (int)(b & 255); return r > 2 || r < -2 || g > 2 || g < -2 || l > 2 || l < -2; }
     static void BoxH(uint* s, uint* d, int w, int h, int r) {
@@ -153,14 +156,15 @@ static class Capturer {
     public static void Remove(Backdrop b) { lock (list) list.Remove(b); }
     public static void Wake() { wake.Set(); }
     static void Loop() {
-        int idle = 0; var now = new List<Backdrop>();
+        int idle = 0, since = Environment.TickCount; var now = new List<Backdrop>();
         while (true) {
             now.Clear(); lock (list) foreach (var b in list) if (b.Active && !b.Frozen) now.Add(b);
-            if (now.Count == 0) { idle = 0; wake.WaitOne(); continue; }
+            if (now.Count == 0) { idle = 0; wake.WaitOne(); since = Environment.TickCount; continue; }
             bool moved = false, held = hold - Environment.TickCount > 0; if (held && !now.Exists(b => b.Age > 1200)) { wake.WaitOne(30); continue; }
             foreach (var b in now) { try { if (b.Active && b.Due && (!held || b.Age > 1200) && b.Grab()) { moved = true; N.PostMessageW(b.Notify, App.WM_BACKDROP, IntPtr.Zero, IntPtr.Zero); } } catch (Exception e) { Log.Write(e); b.Active = false; } }
-            idle = moved ? 0 : idle + 1;
-            if (wake.WaitOne(idle > 400 ? 700 : idle > 40 ? (OnBattery ? 260 : 140) : (OnBattery ? 34 : 16))) idle = 0;
+            idle = moved ? 0 : idle + 1; int t = Environment.TickCount; if (idle > 20) since = t;
+            bool steady = OnBattery && t - since > 2500; // a batteria, dietro c'e' un movimento che non smette (di solito uno sfondo animato): si guarda meno spesso
+            if (wake.WaitOne(idle > 400 ? 700 : idle > 40 ? (OnBattery ? 260 : 140) : steady ? 80 : OnBattery ? 34 : 16)) { idle = 0; since = Environment.TickCount; }
         }
     }
 }

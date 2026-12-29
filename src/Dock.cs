@@ -90,9 +90,15 @@ sealed class Dock : GlassWindow {
     // Dietro il vetro si muove qualcosa ma la barra e' ferma: si ridisegna solo la striscia toccata, non tutta la barra decine di volte al secondo.
     Tint tint; int reach; bool strip;
     public override bool Retouch() {
-        if (Cv == null || slide > 0 || Math.Abs(Zoom - 1) > .0012) return false; int l, r; Bd.Seen(out l, out r); if (Tint.Make(App.Dark, Bd.Luma, .92).A != tint.A) return false; if (r <= l) return true;
-        l = Math.Max(0, l - X - reach); r = Math.Min(W, r - X + reach); if (r <= l) return true; if (r - l > W * 3 / 4) return false;
-        strip = true; Cv.X0 = l; Cv.X1 = r; try { Cv.Clear(); Paint(); N.GdiFlush(); } finally { strip = false; Cv.X0 = 0; Cv.X1 = Cv.W; } if (!App.Offscreen) Push(l, r); return true;
+        if (Cv == null || slide > 0 || Math.Abs(Zoom - 1) > .0012) return false; int n = Bd.Seen(ref Groups); if (Tint.Make(App.Dark, Bd.Luma, .92).A != tint.A) return false; if (n == 0) return true;
+        int g = Backdrop.BLOCK * 2, o = Bd.X - X, l, r, first = W, last = 0, sum = 0; for (int i = 0; Next(ref i, g, o, out l, out r); ) sum += r - l; if (sum > W * 3 / 4) return false;
+        try { strip = true; for (int i = 0; Next(ref i, g, o, out l, out r); ) { Cv.X0 = l; Cv.X1 = r; Cv.Clear(); Paint(); first = Math.Min(first, l); last = Math.Max(last, r); } N.GdiFlush(); } finally { strip = false; Cv.X0 = 0; Cv.X1 = Cv.W; }
+        if (last > first && !App.Offscreen) Push(first, last); return true;
+    }
+    // La prossima striscia: gruppi vicini si uniscono, perche' il bordo del vetro guarda anche un po' di lato.
+    bool Next(ref int i, int g, int o, out int l, out int r) {
+        l = r = 0; while (i < Groups.Length) { if (!Groups[i]) { i++; continue; } l = Math.Max(0, i * g + o - reach); int e = ++i; for (; i < Groups.Length && (i - e) * g <= 2 * reach; i++) if (Groups[i]) e = i + 1; i = e; r = Math.Min(W, e * g + o + reach); if (r > l) return true; }
+        return false;
     }
     protected override void Paint() {
         Layout(); double off = slide * (pillH + bottom + App.Dip(10)); int py = (int)Math.Round(H - bottom - pillH + off), pl = (int)Math.Round(pillL), pw = (int)Math.Round(pillW), ph = (int)pillH; if (py >= H) return; uint ink = App.Ink; if (!strip) tint = Tint.Make(App.Dark, Bd.Luma, .92);

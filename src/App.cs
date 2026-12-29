@@ -70,7 +70,7 @@ abstract class GlassWindow : Win {
     public virtual void Drop() { Bd.Free(); if (Cv != null) Cv.Dispose(); Cv = null; if (fx != null) fx.Dispose(); fx = null; W = H = 0; }
     protected abstract void Paint();
     public virtual bool Animate(double dt) { return false; } // true = si muove ancora; chi cambia il contenuto mette anche Dirty
-    public void Render() { int l, r; Bd.Seen(out l, out r); Cv.Clear(); Paint(); N.GdiFlush(); }
+    protected bool[] Groups; public void Render() { Bd.Seen(ref Groups); Cv.Clear(); Paint(); N.GdiFlush(); }
     public virtual bool Retouch() { return false; } // e' cambiato solo lo sfondo: chi sa ridisegnare soltanto la parte toccata lo fa e risponde true
     public void Present() { if (Cv == null) return; Render(); Push(); }
     // Manda sullo schermo cio' che e' gia' disegnato: durante aperture e chiusure cambiano solo scala e trasparenza, quindi costa pochissimo.
